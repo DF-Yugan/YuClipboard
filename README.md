@@ -17,7 +17,7 @@
 | 4 | 通知同步 | 手机通知镜像到电脑**弹窗**（不写剪贴板）；首次全量，按 App 记忆后可关闭 |
 | 5 | 邮件 | QQ/Gmail 的 IMAP 收信 → 规则 + AI 提取摘要/验证码 → 推送到两端的通知（详见 docs/email.md） |
 
-非目标（当前）：iOS、macOS、Linux 客户端；公网大文件中转；邮件全文云备份。
+非目标（当前）：iOS、macOS、Linux 客户端；跨网文件/图片同步；公网大文件中转；邮件全文云备份。
 
 ## 2. 三条硬约束
 
@@ -44,7 +44,7 @@ Shizuku 档（B）二期补，接口已按 `ClipboardEventSource` 抽象预留�
   Windows ◄──── 数据面 ────────────┴──────────► Android
      │ ① 局域网直连（UDP 发现 + 并发竞速，优先）
      │ ② 云中继（兜底，纯转发）
-     │ ③ 大文件：局域网直连；跨网走 OSS 预签名直传
+     │ ③ 文件/图片：仅局域网直连，跨网不同步
      └─ 端到端加密：X25519 + HKDF + AES-256-GCM（中继零知识）
 ```
 
@@ -65,7 +65,7 @@ Android 采集（LSPosed 档）：
 | Windows | Tauri 2.x（Rust 后端 + Web 前端） |
 | Android | Kotlin + Compose；LSPosed 模块（Xposed API 102） |
 | 服务端 | Rust（axum + tokio-tungstenite）+ Postgres + Caddy |
-| 大文件 | 阿里云 OSS 预签名直传 |
+| 文件/图片 | 仅局域网直传（跨网发送会明确提示不可用） |
 | 邮件 | IMAP IDLE（`imap` crate）+ OpenAI 兼容 LLM API |
 
 ## 6. 资源预算（验收线）

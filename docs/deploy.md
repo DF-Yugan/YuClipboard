@@ -21,8 +21,9 @@
 |------|------|------|
 | `relay.df-yugan.online` | A → 8.159.140.16 | WSS 长连接中继 |
 | `api.df-yugan.online` | A → 8.159.140.16 | 设备/配对/设置（可与 relay 同进程） |
-| `blob.df-yugan.online` | CNAME → OSS Bucket | 大文件预签名直传 |
 | `status.df-yugan.online` | A → 8.159.140.16 | 监控页（uptime-kuma，可后置） |
+
+> v1 只有 relay/api/status 三个子域；`blob` 已取消（文件不走公网，ADR-0014）。
 
 证书：复用 nginx + certbot（`certbot --nginx -d relay.df-yugan.online`），无需 Caddy；80 端口已开，HTTP-01 可直接签。
 
@@ -36,8 +37,7 @@ nginx :443
 
 relay.service → SQLite（/var/lib/yuclipboard/data.db）   ← 省内存，暂不用 Postgres
              → 内存态在线表 + 离线队列（≤50 条/设备，7 天）
-大文件 → 阿里云 OSS 预签名（blob.df-yugan.online）；服务器**不中转**文件字节
-图片/文件优先局域网直传，公网只传 OSS 预签名 URL（几 KB）
+文件/图片：**仅局域网直传**，服务器与公网都不参与（ADR-0014）；v1 不建 OSS、不保留云暂存入口
 ```
 
 内存预算（1.7 GB 机器，现有服务约 700 MB 占用）：

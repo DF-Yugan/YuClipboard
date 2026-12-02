@@ -46,15 +46,16 @@ S → C  hello   { v: 1, devId, pubKey, nonce, caps }
 | 类型 | 方向 | 字段 | 说明 |
 |------|------|------|------|
 | `clip.text` | 双向 | `text`, `hash`, `sensitive` | ≤ 1 MiB UTF-8；`sensitive=true` 时对端可只提示不写入 |
-| `clip.image` | 双向 | `mime`, `size`, `hash`, `dataRef` | 二进制另走 `blob` 通道（分块 256 KiB），≤ 20 MiB |
+| `clip.image` | 双向 | `mime`, `size`, `hash`, `dataRef` | 二进制另走 `blob` 通道（分块 256 KiB），≤ 20 MiB；**仅局域网** |
 | `clip.clear` | 双向 | `id` | 请求对端清空剪贴板（配合验证码 N 秒清空） |
-| `file.offer` | 双向 | `name`, `size`, `hash`, `mtime` | 先发元数据 |
+| `file.offer` | 双向 | `name`, `size`, `hash`, `mtime` | 先发元数据；**仅局域网**，relay 不转发 |
 | `file.accept` | 双向 | `accept`, `offset` | 支持断点续传 |
 | `file.chunk` | 双向 | `seq`, `data` | 256 KiB/块，sha256 校验 |
 | `file.end` | 双向 | `hash` | 整文件校验 |
 | `otp.code` | 手机 → 电脑 | `code`, `src`, `ttl` | `src` = sms/notification；`ttl` 秒后对端可清空 |
 | `notify.push` | 双向 | `app`, `title`, `body`, `category`, `actions[]` | **仅用于弹通知，禁止写剪贴板**；手机通知→电脑弹窗（Windows Toast），电脑通知→手机状态栏；`category` 见 email.md |
 | `mail.event` | 服务端 → 设备 | `account`, `category`, `summary`, `code`, `receivedAt` | 邮件摘要事件；验证码含 `code` |
+| `transfer.unavailable` | 双向 | `reason`, `itemId` | 跨网时立即返回 `reason="not-on-lan"`，UI 明确提示，不超时等待 |
 | `settings.sync` | 双向 | `scope`, `payload` | 通知白名单、AI 开关等设置的增量同步 |
 | `ack` | 双向 | `for`（被确认的 id） | 可靠投递 |
 | `nack` | 双向 | `for`, `reason` | 对端拒绝/失败 |
