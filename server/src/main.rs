@@ -1,6 +1,11 @@
+mod ai;
 mod api;
 mod auth;
 mod config;
+mod deliver;
+mod hub;
+mod mail;
+mod state;
 mod store;
 mod ws;
 
@@ -10,15 +15,9 @@ use std::time::{Duration, Instant};
 
 use axum::routing::{get, post};
 use axum::{middleware, Router};
+use serde_json::{json, Value};
 
-#[derive(Clone)]
-pub struct AppState {
-    pub cfg: Arc<config::Config>,
-    pub store: Arc<store::Store>,
-    pub nonces: Arc<tokio::sync::Mutex<store::NonceCache>>,
-    pub enroll_limiter: Arc<tokio::sync::Mutex<store::RateLimiter>>,
-    pub started: Instant,
-}
+use crate::state::AppState;
 
 #[tokio::main]
 async fn main() {
@@ -51,11 +50,22 @@ async fn run() -> anyhow::Result<()> {
     let state = AppState {
         cfg: Arc::new(cfg),
         store: Arc::new(store),
+        hub: hub::Hub::new(),
         nonces: Arc::new(tokio::sync::Mutex::new(store::NonceCache::new())),
         enroll_limiter: Arc::new(tokio::sync::Mutex::new(store::RateLimiter::new(
             5,
             Duration::from_secs(60),
         ))),
+        notif_limiter: Arc::new(tokio::sync::Mutex::new(store::RateLimiter::new(
+            30,
+            Duration::from_secs(60),
+        ))),
+        mail_limiter: Arc::new(tokio::sync::Mutex::new(store::RateLimiter::new(
+            3,
+            Duration::from_secs(60),
+        ))),
+        dedupe: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::<String, (i64, u64)>::new())),
+        rt: tokio::runtime::Handle::current(),
         started: Instant::now(),
     };
 
@@ -76,29 +86,66 @@ async fn run() -> anyhow::Result<()> {
         });
     }
 
+    // Mail watcher (P3): a blocking IMAP thread that pushes notifications.
+    {
+        let store = state.store.clone();
+        let state_for_mail = state.clone();
+        std::thread::Builder::new()
+            .name("mail-idle".into())
+            .spawn(move || {
+                let processor: Arc<dyn Fn(&str, &str, &str) + Send + Sync> = {
+                    let st = state_for_mail.clone();
+                    Arc::new(move |subject: &str, from: &str, text: &str| {
+                        on_mail(&st, subject, from, text);
+                    })
+                };
+                let store_for_pass = store.clone();
+                mail::run(
+                    store,
+                    processor,
+                    move || {
+                        store_for_pass
+                            .setting("mail_pass")
+                            .ok()
+                            .flatten()
+                            .or_else(|| std::env::var("MAIL_PASS").ok())
+                            .unwrap_or_default()
+                    },
+                );
+            })
+            .ok();
+    }
+
     let signed = Router::new()
         .route("/ping", get(api::ping))
+        .route("/notif", post(api::notif))
+        .route("/history", get(api::history))
+        .route("/history/clear", post(api::history_clear))
+        .route("/settings", get(api::settings_get).post(api::settings_set))
+        .route("/devices", get(api::devices))
+        .route("/mail/test", post(api::mail_test))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             api::require_signed,
         ));
 
     let app = Router::new()
-        .route("/healthz", get(api::healthz))
         .route("/", get(api::status_page))
+        .route("/healthz", get(api::healthz))
+        .route("/ws", get(ws::handler))
         .route("/v1/enroll", post(api::enroll))
         .nest("/v1", signed)
-        .route("/ws", get(ws::handler))
         .fallback(|| async {
-            api::api_error(
+            (
                 axum::http::StatusCode::NOT_FOUND,
-                "not_found",
-                "no such endpoint",
+                axum::Json(json!({"ok": false, "error": {"code": "not_found", "message": "not found"}})),
             )
         })
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(&bind).await?;
+    let addr: SocketAddr = bind.parse()?;
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!("listening on http://{addr}");
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -108,6 +155,83 @@ async fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Mail -> AI summary -> history -> push to every device, clipboard only for
+/// verification codes.
+fn on_mail(state: &AppState, subject: &str, from: &str, text: &str) {
+    let body: String = format!("{from}：{subject}\n{text}");
+    let hash = auth::sha256_hex(body.as_bytes());
+    if state.is_duplicate(&hash, 300_000) {
+        return;
+    }
+    let display_app = if from.is_empty() {
+        "QQ邮箱".to_string()
+    } else {
+        format!("邮箱·{}", from.chars().take(16).collect::<String>())
+    };
+
+    let summary = state.rt.block_on(async {
+        ai::summarize(
+            &state.cfg,
+            &state.store,
+            true,
+            "QQ邮箱",
+            subject,
+            &text.chars().take(2000).collect::<String>(),
+        )
+        .await
+    });
+
+    let id = match state.store.insert_notification(
+        "",
+        "mail",
+        &display_app,
+        "",
+        &summary.category,
+        &summary.summary,
+        summary.code.as_deref(),
+        store::now_ms(),
+    ) {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!(error = %e, "insert mail notification failed");
+            return;
+        }
+    };
+    let devices = state.store.all_devices().unwrap_or_default();
+    if devices.is_empty() {
+        tracing::info!(id, "mail notification stored (no devices)");
+        return;
+    }
+    let data: Value = json!({
+        "id": id,
+        "app": display_app,
+        "category": summary.category,
+        "summary": summary.summary,
+        "code": summary.code,
+        "ts": store::now_ms(),
+    });
+    deliver::deliver_push(state, &devices, data);
+    if summary.category == "verification" {
+        if let Some(code) = summary.code.as_deref() {
+            deliver::deliver_clip(state, &devices, code);
+        }
+    }
+    tracing::info!(id, devices = devices.len(), "mail notification pushed");
+}
+
 async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+    let ctrl_c = async {
+        tokio::signal::ctrl_c().await.ok();
+    };
+    let term = async {
+        let mut sig = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).ok();
+        if let Some(sig) = sig.as_mut() {
+            sig.recv().await;
+        }
+    };
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = term => {},
+    }
+    tracing::info!("shutting down");
 }

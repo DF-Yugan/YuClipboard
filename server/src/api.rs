@@ -1,6 +1,6 @@
 use std::net::SocketAddr;
 
-use axum::extract::{ConnectInfo, OriginalUri, Query, Request, State};
+use axum::extract::{ConnectInfo, Extension, OriginalUri, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::auth;
+use crate::deliver;
 use crate::store::{now_ms, now_s};
 use crate::AppState;
 
@@ -367,3 +368,302 @@ pub async fn require_signed(
     next.run(req).await
 }
 
+
+#[derive(Deserialize)]
+pub struct NotifBody {
+    #[serde(default)]
+    pub device: String,
+    #[serde(default)]
+    pub app: String,
+    #[serde(default)]
+    pub package: String,
+    #[serde(default)]
+    pub title: String,
+    pub text: String,
+    #[serde(default)]
+    pub ts: Option<i64>,
+}
+
+const MAX_TEXT: usize = 2000;
+pub const RETENTION_CHOICES: [i64; 6] = [0, 1, 3, 7, 30, 90];
+
+/// Phone notification -> AI summary -> history -> push to connected PCs.
+pub async fn notif(
+    State(state): State<AppState>,
+    Extension(DeviceId(from)): Extension<DeviceId>,
+    Json(body): Json<NotifBody>,
+) -> Response {
+    let mut text: String = body.text.trim().chars().take(MAX_TEXT).collect();
+    if text.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "empty_text", "text is empty");
+    }
+    let allowed = {
+        let mut limiter = state.notif_limiter.lock().await;
+        limiter.allow(&from, now_ms())
+    };
+    if !allowed {
+        return api_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "30 notifications/min");
+    }
+    let app = if body.app.trim().is_empty() {
+        "unknown".to_string()
+    } else {
+        body.app.trim().to_string()
+    };
+    let dedupe_key = auth::sha256_hex(format!("{}|{}|{}", app, body.title, text).as_bytes());
+    if state.is_duplicate(&dedupe_key, 60_000) {
+        return ok(json!({"duplicate": true}));
+    }
+    // Keep only a bounded amount of context for the model.
+    text = text.chars().take(MAX_TEXT).collect();
+
+    let ai_enabled = state
+        .store
+        .setting("ai_enabled")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(true);
+    let summary = crate::ai::summarize(&state.cfg, &state.store, ai_enabled, &app, &body.title, &text).await;
+
+    let ts = body.ts.unwrap_or_else(now_ms);
+    let row = state.store.insert_notification(
+        &from,
+        "notif",
+        &app,
+        &body.package,
+        &summary.category,
+        &summary.summary,
+        summary.code.as_deref(),
+        ts,
+    );
+    let id = match row {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::error!(error = %e, "insert notification failed");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error");
+        }
+    };
+
+    let pcs = state.store.pc_devices().unwrap_or_default();
+    let requested = body.device.trim();
+    let targets: Vec<String> = if requested.is_empty() {
+        pcs
+    } else if pcs.iter().any(|d| d == requested) {
+        vec![requested.to_string()]
+    } else {
+        pcs
+    };
+    let data = json!({
+        "id": id,
+        "app": app,
+        "category": summary.category,
+        "summary": summary.summary,
+        "code": summary.code,
+        "ts": ts,
+    });
+    let delivered = deliver::deliver_push(&state, &targets, data);
+    if summary.category == "verification" {
+        if let Some(code) = summary.code.as_deref() {
+            deliver::deliver_clip(&state, &targets, code);
+        }
+    }
+    tracing::info!(device = %from, targets = delivered, category = %summary.category, "notification");
+    ok(json!({
+        "id": id,
+        "category": summary.category,
+        "summary": summary.summary,
+        "code": summary.code,
+        "targets": targets,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct HistoryQuery {
+    pub before: Option<i64>,
+    pub limit: Option<usize>,
+}
+
+pub async fn history(State(state): State<AppState>, Query(q): Query<HistoryQuery>) -> Response {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    match state.store.history(q.before, limit) {
+        Ok(items) => ok(json!({"items": items, "next": items.last().and_then(|v| v["id"].as_i64())})),
+        Err(e) => {
+            tracing::error!(error = %e, "history failed");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error")
+        }
+    }
+}
+
+pub async fn history_clear(State(state): State<AppState>) -> Response {
+    match state.store.clear_notifications() {
+        Ok(n) => ok(json!({"cleared": n})),
+        Err(e) => {
+            tracing::error!(error = %e, "clear history failed");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error")
+        }
+    }
+}
+
+pub async fn devices(State(state): State<AppState>) -> Response {
+    match state.store.devices_list() {
+        Ok(items) => ok(json!({
+            "items": items,
+            "online": state.hub.online_devices(),
+        })),
+        Err(e) => {
+            tracing::error!(error = %e, "devices failed");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error")
+        }
+    }
+}
+
+fn mask_user(user: &str) -> String {
+    match user.split_once('@') {
+        Some((name, domain)) => {
+            let head: String = name.chars().take(3).collect();
+            format!("{head}***@{domain}")
+        }
+        None => user.to_string(),
+    }
+}
+
+pub async fn settings_get(State(state): State<AppState>) -> Response {
+    let retention = state
+        .store
+        .setting("retention_days")
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(30);
+    let ai_enabled = state
+        .store
+        .setting("ai_enabled")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(true);
+    let mail_enabled = state
+        .store
+        .setting("mail_enabled")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    let mail_user = state
+        .store
+        .setting("mail_user")
+        .ok()
+        .flatten()
+        .or_else(|| state.cfg.mail_user.clone())
+        .unwrap_or_default();
+    let mail_pass_set = state
+        .store
+        .setting("mail_pass")
+        .ok()
+        .flatten()
+        .map(|p| !p.is_empty())
+        .unwrap_or(false);
+    let mail_status = state
+        .store
+        .setting("mail_status")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "off".into());
+    ok(json!({
+        "retention_days": retention,
+        "retention_choices": RETENTION_CHOICES,
+        "ai_enabled": ai_enabled,
+        "ai_key_set": state.cfg.deepseek_key.is_some(),
+        "mail_enabled": mail_enabled,
+        "mail_user": if mail_user.is_empty() { Value::Null } else { json!(mask_user(&mail_user)) },
+        "mail_pass_set": mail_pass_set,
+        "mail_status": mail_status,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct SettingsBody {
+    pub retention_days: Option<i64>,
+    pub ai_enabled: Option<bool>,
+    pub mail_enabled: Option<bool>,
+}
+
+pub async fn settings_set(State(state): State<AppState>, Json(body): Json<SettingsBody>) -> Response {
+    if let Some(days) = body.retention_days {
+        if !RETENTION_CHOICES.contains(&days) {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                "bad_retention",
+                "retention_days must be 0,1,3,7,30 or 90",
+            );
+        }
+        if let Err(e) = state.store.set_setting("retention_days", &days.to_string()) {
+            tracing::error!(error = %e, "set retention failed");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error");
+        }
+    }
+    if let Some(ai) = body.ai_enabled {
+        let _ = state.store.set_setting("ai_enabled", if ai { "1" } else { "0" });
+    }
+    if let Some(mail) = body.mail_enabled {
+        let _ = state.store.set_setting("mail_enabled", if mail { "1" } else { "0" });
+    }
+    settings_get(State(state)).await
+}
+
+#[derive(Deserialize)]
+pub struct MailTestBody {
+    pub user: Option<String>,
+    pub pass: Option<String>,
+}
+
+/// Verifies QQ IMAP credentials and, on success, stores them server-side.
+pub async fn mail_test(State(state): State<AppState>, Json(body): Json<MailTestBody>) -> Response {
+    let allowed = {
+        let mut limiter = state.mail_limiter.lock().await;
+        limiter.allow("mail", now_ms())
+    };
+    if !allowed {
+        return api_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", "try again in a minute");
+    }
+    let user = body
+        .user
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| state.store.setting("mail_user").ok().flatten())
+        .or_else(|| state.cfg.mail_user.clone())
+        .unwrap_or_default();
+    let pass = body
+        .pass
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| state.store.setting("mail_pass").ok().flatten())
+        .unwrap_or_default();
+    if user.is_empty() || pass.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "mail_not_configured", "账号或授权码为空");
+    }
+    let (u, p) = (user.clone(), pass.clone());
+    let checked = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let mut conn = crate::mail::new_conn()?;
+        crate::mail::login(&mut conn, &u, &p)
+    })
+    .await;
+    match checked {
+        Ok(Ok(())) => {
+            let _ = state.store.set_setting("mail_user", &user);
+            let _ = state.store.set_setting("mail_pass", &pass);
+            let _ = state.store.set_setting("mail_status", "ok");
+            tracing::info!(user = %mask_user(&user), "mail login ok");
+            ok(json!({"ok": true, "mail_user": mask_user(&user)}))
+        }
+        Ok(Err(e)) => {
+            let _ = state.store.set_setting("mail_status", "error");
+            tracing::warn!(error = %format!("{e:#}"), "mail login failed");
+            api_error(StatusCode::BAD_REQUEST, "mail_login_failed", "登录失败，请检查邮箱与授权码")
+        }
+        Err(e) => {
+            tracing::error!(error = %e, "mail test task failed");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "task_error", "task failed")
+        }
+    }
+}

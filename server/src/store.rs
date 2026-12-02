@@ -87,12 +87,25 @@ impl Store {
               tries INTEGER DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_offline_device ON offline(device);
+            CREATE TABLE IF NOT EXISTS schema_meta (k TEXT PRIMARY KEY, v TEXT);
             CREATE TABLE IF NOT EXISTS settings (
               k TEXT PRIMARY KEY,
               v TEXT
             );
             "#,
         )?;
+        let has_qid: bool = conn
+            .query_row(
+                "SELECT count(*) FROM pragma_table_info('offline') WHERE name = 'qid'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        if !has_qid {
+            conn.execute_batch("ALTER TABLE offline ADD COLUMN qid TEXT")?;
+        }
+        conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS idx_offline_qid ON offline(qid)")?;
         Ok(())
     }
 
@@ -201,6 +214,198 @@ impl Store {
     pub fn clear_notifications(&self) -> Result<usize> {
         let conn = self.conn.lock().expect("store poisoned");
         Ok(conn.execute("DELETE FROM notifications", [])?)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_notification(
+        &self,
+        device: &str,
+        kind: &str,
+        app: &str,
+        package: &str,
+        category: &str,
+        summary: &str,
+        code: Option<&str>,
+        ts: i64,
+    ) -> Result<i64> {
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute(
+            "INSERT INTO notifications(device, kind, app, package, category, summary, code, ts, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![device, kind, app, package, category, summary, code, ts, now_ms()],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Newest-first history page, `before` is the exclusive upper id bound.
+    pub fn history(&self, before: Option<i64>, limit: usize) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, device, kind, app, package, category, summary, code, ts, created_at
+             FROM notifications
+             WHERE (?1 IS NULL OR id < ?1)
+             ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![before, limit as i64], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, i64>(0)?,
+                "device": r.get::<_, Option<String>>(1)?,
+                "kind": r.get::<_, Option<String>>(2)?,
+                "app": r.get::<_, Option<String>>(3)?,
+                "package": r.get::<_, Option<String>>(4)?,
+                "category": r.get::<_, Option<String>>(5)?,
+                "summary": r.get::<_, Option<String>>(6)?,
+                "code": r.get::<_, Option<String>>(7)?,
+                "ts": r.get::<_, Option<i64>>(8)?,
+                "created_at": r.get::<_, Option<i64>>(9)?,
+            }))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn ai_cache_get(&self, hash: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        Ok(conn
+            .query_row(
+                "SELECT result FROM ai_cache WHERE hash = ?1 AND created_at > ?2",
+                params![hash, now_ms() - 7 * 86_400_000],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub fn ai_cache_put(&self, hash: &str, result: &str, ts: i64) -> Result<()> {
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute(
+            "INSERT INTO ai_cache(hash, result, created_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(hash) DO UPDATE SET result = excluded.result, created_at = excluded.created_at",
+            params![hash, result, ts],
+        )?;
+        conn.execute(
+            "DELETE FROM ai_cache WHERE created_at < ?1",
+            params![now_ms() - 7 * 86_400_000],
+        )?;
+        Ok(())
+    }
+
+    pub fn devices_list(&self) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT id, name, platform, created_at, last_seen FROM devices ORDER BY created_at",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(serde_json::json!({
+                "id": r.get::<_, String>(0)?,
+                "name": r.get::<_, Option<String>>(1)?,
+                "platform": r.get::<_, Option<String>>(2)?,
+                "created_at": r.get::<_, Option<i64>>(3)?,
+                "last_seen": r.get::<_, Option<i64>>(4)?,
+            }))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    /// Devices that receive phone notifications (everything but Android).
+    pub fn pc_devices(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        let mut stmt =
+            conn.prepare("SELECT id FROM devices WHERE platform IS NULL OR platform != 'android'")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn all_devices(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        let mut stmt = conn.prepare("SELECT id FROM devices")?;
+        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
+    pub fn mail_seen(&self, message_id: &str) -> Result<bool> {
+        let conn = self.conn.lock().expect("store poisoned");
+        Ok(conn
+            .query_row(
+                "SELECT 1 FROM mail_seen WHERE message_id = ?1",
+                params![message_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    pub fn mark_mail(&self, message_id: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute(
+            "INSERT OR IGNORE INTO mail_seen(message_id, ts) VALUES (?1, ?2)",
+            params![message_id, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    /// Queues a raw frame for an offline device (max 500 rows / 7 days).
+    pub fn offline_enqueue(&self, device: &str, payload: &str, qid: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute(
+            "INSERT INTO offline(device, payload, created_at, tries, qid) VALUES (?1, ?2, ?3, 0, ?4)",
+            params![device, payload, now_ms(), qid],
+        )?;
+        let keep_from: i64 = conn.query_row(
+            "SELECT id FROM offline WHERE device = ?1 ORDER BY id DESC LIMIT 1 OFFSET 500",
+            params![device],
+            |r| r.get(0),
+        ).unwrap_or(0);
+        if keep_from > 0 {
+            conn.execute("DELETE FROM offline WHERE device = ?1 AND id <= ?2", params![device, keep_from])?;
+        }
+        conn.execute(
+            "DELETE FROM offline WHERE created_at < ?1",
+            params![now_ms() - 7 * 86_400_000],
+        )?;
+        Ok(())
+    }
+
+    /// Next unsent frames for a device; each returned row counts as one try.
+    pub fn offline_take(&self, device: &str, limit: usize) -> Result<Vec<(String, String)>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute(
+            "DELETE FROM offline WHERE tries >= 3 AND device = ?1",
+            params![device],
+        )?;
+        let mut stmt = conn.prepare(
+            "SELECT qid, payload FROM offline WHERE device = ?1 AND tries < 3 ORDER BY id LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![device, limit as i64], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        for (qid, _) in &out {
+            conn.execute("UPDATE offline SET tries = tries + 1 WHERE qid = ?1", params![qid])?;
+        }
+        Ok(out)
+    }
+
+    pub fn offline_ack(&self, qid: &str) -> Result<usize> {
+        let conn = self.conn.lock().expect("store poisoned");
+        Ok(conn.execute("DELETE FROM offline WHERE qid = ?1", params![qid])?)
     }
 
     pub fn db_bytes(&self) -> u64 {

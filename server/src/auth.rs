@@ -47,18 +47,27 @@ pub fn signing_base(method: &str, path: &str, ts: &str, nonce: &str, body: &[u8]
     format!("{method}\n{path}\n{ts}\n{nonce}\n{}", sha256_hex(body))
 }
 
+/// Accepts base64url (no padding) as the canonical form, but tolerates padded
+/// or standard-alphabet base64 from hand-written clients.
+fn decode_b64(input: &str) -> Result<Vec<u8>> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
+    let s = input.trim();
+    B64.decode(s)
+        .or_else(|_| STANDARD_NO_PAD.decode(s))
+        .or_else(|_| STANDARD.decode(s))
+        .context("not base64")
+}
+
 pub fn verify_ed25519(pubkey_b64: &str, message: &[u8], sig_b64: &str) -> Result<()> {
     use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
-    let key_bytes = B64
-        .decode(pubkey_b64.trim())
-        .context("pubkey is not base64url")?;
+    let key_bytes = decode_b64(pubkey_b64).context("pubkey is not base64")?;
     let key_bytes: [u8; 32] = key_bytes
         .as_slice()
         .try_into()
         .map_err(|_| anyhow::anyhow!("pubkey must be 32 bytes"))?;
     let key = VerifyingKey::from_bytes(&key_bytes).context("invalid ed25519 public key")?;
-    let sig_bytes = B64.decode(sig_b64.trim()).context("sig is not base64url")?;
+    let sig_bytes = decode_b64(sig_b64).context("sig is not base64")?;
     let sig = Signature::from_slice(&sig_bytes).map_err(|_| anyhow::anyhow!("bad signature length"))?;
     key.verify(message, &sig).context("signature mismatch")?;
     Ok(())
@@ -66,9 +75,7 @@ pub fn verify_ed25519(pubkey_b64: &str, message: &[u8], sig_b64: &str) -> Result
 
 /// Validates the `pubkey` field a device sends on enroll: base64url, 32 bytes.
 pub fn parse_pubkey(pubkey_b64: &str) -> Result<String> {
-    let bytes = B64
-        .decode(pubkey_b64.trim())
-        .context("pubkey is not base64url")?;
+    let bytes = decode_b64(pubkey_b64).context("pubkey is not base64")?;
     if bytes.len() != 32 {
         bail!("pubkey must be 32 bytes");
     }
