@@ -157,7 +157,7 @@
 - 用户明确反对：C 盘存放产物、无必要的云中转、通知写剪贴板、adb 守护进程方案
 - 交付前先自测（构建 + 至少一条端到端），不要只说“应该可以”
 
-## 10. 云端中继落地状态（2026-12-02，P1–P4 已完成，P5 收尾中）
+## 10. 云端中继落地状态（2026-12-02，P1–P5 已完成）
 
 代码在 `server/`（Rust/axum，独立 crate，不在 desktop workspace 里），部署见 `E:\Aliyun\PROJECT-HANDOFF.md` 第 0.5 节。
 
@@ -167,11 +167,22 @@
 | P2 | ✅ 已跑通 | 通知 → 摘要 → 落库 → WSS 推电脑；`verification` 才写剪贴板；历史/留存/手动清理；离线队列 500 条/7 天 + ack；`clip.image` → `text_only` |
 | P3 | ✅ 已跑通 | IMAP IDLE 收 QQ 邮箱（授权码由客户端 `/v1/mail/test` 写入 SQLite）；重启后按 `mail_seen` 补推；首个基线把历史未读标已读、不推 |
 | P4 | ✅ 桌面已实现 | 组播 224.0.0.171:53319 按需发现 + TCP hello 探测 + 手动 /24 扫描；电脑↔电脑 6 位码配对（`pair_code_full` + `adopt_peer`）；安卓沿用 53317 广播探测 |
-| P5 | ⏳ 进行中 | 安装包、文档、真机验收回执 |
+| P5 | ✅ 已完成 | 0.5.0 桌面/安卓安装包可装；真机验收见下表；文档+ADR 已更新 |
 
 测试入口：`server/scripts/smoke2.py`（域名全链路）、`e2e_desktop.py`（给本机灌 cloud 设置）、`e2e_push.py`、`e2e_mail.py`、`e2e_phone.py`。
 桌面：`cargo test -p syncboard-core`（含 `tests/lan_pair.rs` 电脑↔电脑配对、`discovery.rs` 组播单测）。
 
 **收尾修复（0.5.0）**：保留期扫描改为启动即扫 + 每小时；WS 重连不再被旧连接误删（hub 用 `same_channel` 校验），离线队列在 `ready` 之后回放；手机重连退避上限 60s→8s。
 
-**已知偏离**：邮件授权码/DeepSeek key 存 SQLite 而非 `/etc`（ADR-0023）；桌面启动若从仓库目录直接运行会因沙箱拒绝写 `%APPDATA%\SyncBoard` 而退出，用安装后的 exe 或拷到临时目录运行（历史问题，非本次引入）；DeepSeek key 未配置时走正则兜底。
+**真机验收（2026-12-02）**：
+| 项目 | 结果 | 证据 |
+| --- | --- | --- |
+| 验证码 → 电脑通知 + 剪贴板 | ✅ 4s | `[cloud] push app=短信 category=verification` + `[cloud] code copied to clipboard`，`Get-Clipboard` = 验证码 |
+| 微信/QQ/抖音通知 → 电脑通知，剪贴板不变 | ✅ | 三条 `[cloud] push … category=notification`，剪贴板哨兵未变 |
+| QQ 邮件 → 电脑+手机通知，验证码写两端 | ✅ ~1–12s | 服务端 `mail notification pushed`；电脑剪贴板=验证码；手机模块日志 `device op clip done`+`clip: <码>` |
+| 断网/重启后 WSS 重连 + 离线补发 | ✅ 2.3s | 重启 `clip-server` 后 2.3s 重连；离线邮件重连后补发、`offline` 表清零 |
+| 历史/留存/清理 | ✅ | 保留期扫描 `retention sweep removed=3`；`/v1/history/clear` 后为 0；DB 无正文字段 |
+| `clip.image` → `text_only` | ✅ | smoke2 全绿 |
+| 回归 / /admin /cover-api/health /relay/ | ✅ 200 | 线上 urllib 检查 |
+
+**已知偏离**：邮件授权码/DeepSeek key 存 SQLite 而非 `/etc`（ADR-0023）；手机验证码剪贴板写入依赖 LSPosed 模块（ADR-0026），升级 APK 后需重启 SystemUI/手机让模块重新注入，且**熄屏/锁屏时 MIUI 可能丢弃写入**（亮屏下正常）；桌面启动若从仓库目录直接运行会因沙箱拒绝写 `%APPDATA%\SyncBoard` 而退出，用安装后的 exe 或拷到临时目录运行（历史问题，非本次引入）；DeepSeek key 未配置时走正则兜底。
