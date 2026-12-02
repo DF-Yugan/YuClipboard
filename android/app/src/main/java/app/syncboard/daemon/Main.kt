@@ -67,9 +67,32 @@ object Main {
         engine.start()
         pairUri?.let { engine.pairQr(it, viaAdb = true) }
         watchApk()
+        watchModuleClip(engine)
         println("SyncBoard daemon running, pid ${Process.myPid()}")
         Log.i(Engine.TAG, "daemon started, pid ${Process.myPid()}")
         Looper.loop()
+    }
+
+    /**
+     * SystemUI 把每次新剪贴板内容写到自己的 files/clip.txt；daemon 以 root 读它。
+     * 广播到不了 root 进程（不是 app.syncboard 的 uid），所以这里用文件接力。
+     */
+    private fun watchModuleClip(engine: Engine) {
+        val f = File("/data/user_de/0/com.android.systemui/files/clip.txt")
+        Thread {
+            var last: String? = null
+            while (true) {
+                try {
+                    Thread.sleep(1200)
+                    if (!f.canRead()) continue
+                    val text = f.readText()
+                    if (text.isEmpty() || text == last) continue
+                    last = text
+                    engine.onExternalClip(text)
+                } catch (_: Throwable) {
+                }
+            }
+        }.also { it.isDaemon = true }.start()
     }
 
     private fun appUid(ctx: android.content.Context): Int =

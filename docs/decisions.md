@@ -205,3 +205,19 @@ WS 走 `proxy_http_version 1.1` + Upgrade + 3600s 读超时，部署前 `nginx -
 
 原因：Android 10+ 对后台进程的剪贴板访问一律拒绝，root 起的 `app_process` daemon 和前台服务同样被拒；
 只有 SystemUI（system uid）这类系统进程可写。因此该类日志里出现 `via SystemUI` 才是真的写进去了。
+
+## ADR-0027（已定）手机剪贴板回传：SystemUI 轮询写文件，daemon 读文件
+
+现象：P5 之后手机上复制的普通文字不再到电脑，只有验证码（走通知/云端路径）还在同步。
+
+原因：为了读短信数据库，daemon 改成 root（uid 0）启动；而 Android 10+ 只允许 shell/system/前台
+进程读剪贴板，root 的 `app_process` 读 `primaryClip` 永远为空。另外 `setPackage("app.syncboard")`
+的广播也不会送到 root 进程（它不是该包的 uid），所以模块用广播把剪贴板推给 daemon 同样无效。
+
+裁决：剪贴板由 SystemUI 模块（system uid）负责采集——既挂 `addPrimaryClipChangedListener`，也每
+1.5 秒轮询兜底，内容写入 `<SystemUI files>/clip.txt` 并广播 `app.syncboard.CLIP_SYNC`（不带包名）。
+daemon 每 1.2 秒读 `clip.txt`，变化就调 `Engine.onExternalClip()` 走原来的 `clip.text` 链路；
+App 进程里的引擎继续用广播（它本身属于该包，能收到）。
+
+否决：把 daemon 改回 shell（短信库读不到）；只靠广播（root 进程收不到，实测无效）；
+让模块直接连 daemon 的 IPC 端口（跨 uid，权限模型不放行）。

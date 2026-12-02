@@ -62,6 +62,24 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         main.post { cm.addPrimaryClipChangedListener { onChange() } }
     }
 
+    /** 接收 LSPosed 模块（SystemUI）推来的剪贴板内容。 */
+    fun listenRemote(onText: (String) -> Unit) {
+        val filter = android.content.IntentFilter(ACTION_CLIP_SYNC)
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+                val t = i.getStringExtra("text") ?: return
+                if (t.isEmpty()) return
+                onText(t)
+            }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            ctx.registerReceiver(r, filter, android.content.Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            ctx.registerReceiver(r, filter)
+        }
+    }
+
     /**
      * Returns the current clip if it is new and something we sync. Blocking (images are
      * read through the `content` command), so call it off the main thread.
@@ -221,6 +239,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         const val LABEL = "SyncBoard"
         const val SLOT_NAME = "yuclip-clipboard.png"
         const val PROVIDER_AUTHORITY = "app.syncboard.clip"
+        private const val ACTION_CLIP_SYNC = "app.syncboard.CLIP_SYNC"
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         private const val TAG = "SyncBoard"
         private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)

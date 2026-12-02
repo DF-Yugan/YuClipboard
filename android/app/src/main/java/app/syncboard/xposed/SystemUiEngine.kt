@@ -1,6 +1,7 @@
 package app.syncboard.xposed
 
 import android.content.ClipboardManager
+import android.content.Intent
 import android.content.Context
 import android.util.Log
 import java.io.File
@@ -21,6 +22,8 @@ import java.util.Locale
 object SystemUiEngine {
     private const val TAG = "YuClipSysUI"
     private const val SOCKET_NAME = "app.syncboard.sysui"
+    private const val ACTION_CLIP_SYNC = "app.syncboard.CLIP_SYNC"
+    private const val CLIP_FILE = "clip.txt"
 
     @Volatile var appContext: Context? = null
     @Volatile private var started = false
@@ -35,6 +38,9 @@ object SystemUiEngine {
             logFile = pickLogFile(context)
             log("engine start, pid=${android.os.Process.myPid()}, uid=${android.os.Process.myUid()}")
             hookClipboard(context)
+            log("hookClipboard done")
+            startClipPoll(context)
+            log("startClipPoll called")
             startStatusSocket()
         } catch (t: Throwable) {
             log("engine start failed: ${t.javaClass.simpleName}: ${t.message}")
@@ -70,9 +76,46 @@ object SystemUiEngine {
                 if (text == lastClip) return@addPrimaryClipChangedListener
                 lastClip = text
                 log("clip: ${text.take(120)}")
+                pushClip(context, text)
             } catch (t: Throwable) {
                 log("clip error: ${t.javaClass.simpleName}: ${t.message}")
             }
+        }
+    }
+
+    /** 有的 ROM 不回调监听器，兜底每 1.5 秒轮询一次。 */
+    private fun startClipPoll(context: Context) {
+        Thread {
+            log("clip poll thread started")
+            while (true) {
+                try {
+                    Thread.sleep(1500)
+                    val ctx = appContext ?: continue
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
+                        ?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                    if (text.isNullOrEmpty() || text == lastClip) continue
+                    lastClip = text
+                    log("clip poll: ${text.take(80)}")
+                    pushClip(ctx, text)
+                } catch (_: Throwable) {
+                }
+            }
+        }.also { it.isDaemon = true }.start()
+    }
+
+    /** 把新剪贴板内容推给 SyncBoard（后台读剪贴板只有 system 进程做得到）。 */
+    private fun pushClip(context: Context, text: String) {
+        runCatching {
+            java.io.File(context.filesDir, CLIP_FILE).writeText(text)
+        }.onFailure { log("clip file write failed: ${it.message}") }
+        try {
+            context.sendBroadcast(
+                Intent(ACTION_CLIP_SYNC).putExtra("text", text),
+            )
+            log("clip sync sent: ${text.length} chars")
+        } catch (t: Throwable) {
+            log("clip sync failed: ${t.javaClass.simpleName}: ${t.message}")
         }
     }
 

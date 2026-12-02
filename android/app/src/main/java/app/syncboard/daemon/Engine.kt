@@ -370,6 +370,7 @@ class Engine(
     fun start() {
         config.pcs.forEach { ensureLoop(it.id) }
         bridge.listen { io.execute { onLocalChange() } }
+        bridge.listenRemote { text -> io.execute { onExternalClip(text) } }
         applyToastSetting()
         applyMediaSettings()
         applySmsSetting()
@@ -511,6 +512,19 @@ class Engine(
             }
             is Clip.Image -> if (s.syncImages) broadcast { sendImage(it, clip) }
         }
+    }
+
+    /** 剪贴板变更来自 LSPosed 模块（后台读不到时由 SystemUI 代读）。 */
+    fun onExternalClip(text: String) {
+        val s = config.settings
+        if (s.paused || !s.syncText) return
+        if (text.length > MAX_TEXT) return
+        val clip = Clip.Text(text)
+        if (clip.hash == lastHash) return
+        lastHash = clip.hash
+        DaemonLog.i("clip from module: ${text.length} chars")
+        broadcast { it.writer.write(Message.of("t" to "clip.text", "id" to Crypto.randomId(), "hash" to clip.hash,
+            body = text.toByteArray())) }
     }
 
     private fun broadcast(action: (Session) -> Unit) {
