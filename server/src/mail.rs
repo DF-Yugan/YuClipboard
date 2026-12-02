@@ -119,6 +119,12 @@ impl Conn {
         }
     }
 
+    /// Marks one message seen, so a reconnect does not process it again.
+    fn mark_seen(&mut self, uid: &str) -> Result<()> {
+        self.cmd(&format!("UID STORE {uid} +FLAGS (\\Seen)"))?;
+        Ok(())
+    }
+
     fn uids(&mut self, search: &str) -> Result<Vec<String>> {
         let lines = self.cmd(&format!("UID SEARCH {search}"))?;
         let mut out = Vec::new();
@@ -247,12 +253,41 @@ pub fn run(store: Arc<Store>, processor: Arc<dyn Fn(&str, &str, &str) + Send + S
             std::thread::sleep(Duration::from_secs(30));
             continue;
         }
-        let user = std::env::var("MAIL_USER").unwrap_or_default();
+        let user = store
+            .setting("mail_user")
+            .ok()
+            .flatten()
+            .filter(|v| !v.is_empty())
+            .or_else(|| std::env::var("MAIL_USER").ok().filter(|v| !v.is_empty()))
+            .unwrap_or_default();
         let pass = read_pass();
         if user.is_empty() || pass.is_empty() {
-            warn!("mail enabled but MAIL_USER / auth code missing");
+            warn!("mail enabled but account / auth code missing");
             std::thread::sleep(Duration::from_secs(60));
             continue;
+        }
+        // First run after enable: existing unread mail is history, not news. Mark it seen
+        // and never push it (the phone would otherwise wake to a year of newsletters).
+        let baseline = store
+            .setting("mail_baseline")
+            .ok()
+            .flatten()
+            .map(|v| v != "1")
+            .unwrap_or(true);
+        if baseline {
+            match baseline_pass(&user, &pass) {
+                Ok(n) => {
+                    let _ = store.set_setting("mail_baseline", "1");
+                    info!(mails = n, "mail baseline recorded, older unread mail skipped");
+                    continue;
+                }
+                Err(e) => {
+                    warn!("imap baseline: {e:#}");
+                    std::thread::sleep(Duration::from_secs(backoff));
+                    backoff = (backoff * 2).min(60);
+                    continue;
+                }
+            }
         }
         match session(&processor, &user, &pass) {
             Ok(()) => backoff = 5,
@@ -263,6 +298,27 @@ pub fn run(store: Arc<Store>, processor: Arc<dyn Fn(&str, &str, &str) + Send + S
             }
         }
     }
+}
+
+/// Marks every currently-unread message seen, without pushing anything. Returns how
+/// many were skipped (mostly nothing for a mailbox that is kept read).
+fn baseline_pass(user: &str, pass: &str) -> Result<usize> {
+    let mut conn = new_conn()?;
+    login(&mut conn, user, pass)?;
+    let _ = conn.cmd("SELECT \"INBOX\"");
+    let mut n = 0;
+    for _ in 0..20 {
+        let uids = conn.uids("UNSEEN")?;
+        if uids.is_empty() {
+            break;
+        }
+        for uid in uids.iter().take(50) {
+            conn.mark_seen(uid)?;
+            n += 1;
+        }
+    }
+    let _ = conn.cmd("LOGOUT");
+    Ok(n)
 }
 
 fn session(
@@ -277,7 +333,6 @@ fn session(
     loop {
         // Pull anything unseen first (also covers mail that arrived while down).
         let uids = conn.uids("UNSEEN")?;
-        let _ = conn.cmd("SEARCH UNSEEN");
         let mut count = 0;
         for uid in uids.iter().take(20) {
             if let Some(raw) = conn.fetch(uid)? {
@@ -287,6 +342,7 @@ fn session(
                     count += 1;
                 }
             }
+            let _ = conn.mark_seen(uid);
         }
         if count > 0 {
             info!("imap processed {count} mail(s)");
