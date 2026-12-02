@@ -195,3 +195,13 @@ WS 走 `proxy_http_version 1.1` + Upgrade + 3600s 读超时，部署前 `nginx -
 裁决：手机端收到云端 push 后发 `am broadcast -a app.syncboard.CLOUD_NOTIFY -p app.syncboard`，
 由 App 内 `CloudNotifyReceiver` 建通知；不带 `-p` 时 MIUI 会吞掉后台广播。
 注意 `cmd notification post` 在 MIUI 上从 shell uid 发出的通知不会入库，不能用作跨进程通知通道。
+
+## ADR-0026（已定）手机端写剪贴板必须经 SystemUI 模块
+
+裁决：云端 push 的验证码要落到**手机**剪贴板时，Android 侧不再直接 `setPrimaryClip`：
+`Engine.writeClip` 先发 `app.syncboard.DEVICE_REQ`（`op=clip`）给 SystemUI 里的 LSPosed 模块，
+由模块（system uid）执行 `ClipboardManager.setPrimaryClip`；只有模块没响应（没装/没挂上）
+才回退到本进程写，并在 `daemon.log` 里记 `cloud clip direct`（这种情况下写入会被系统静默拒绝）。
+
+原因：Android 10+ 对后台进程的剪贴板访问一律拒绝，root 起的 `app_process` daemon 和前台服务同样被拒；
+只有 SystemUI（system uid）这类系统进程可写。因此该类日志里出现 `via SystemUI` 才是真的写进去了。
