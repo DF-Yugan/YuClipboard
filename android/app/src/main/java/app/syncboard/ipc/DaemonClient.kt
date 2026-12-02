@@ -70,7 +70,7 @@ class DaemonClient(private val context: Context) {
                     s.connect(InetSocketAddress("127.0.0.1", PORT), 800)
                     val input = DataInputStream(BufferedInputStream(s.getInputStream()))
                     val o = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
-                    writePlain(o, JSONObject().put("cmd", "hello"))
+                    writePlain(o, JSONObject().put("cmd", "hello").put("token", LsposedSyncService.localToken ?: ""))
                     out = o
                     send(JSONObject().put("cmd", "wakeInfo"))
                     while (running) {
@@ -109,7 +109,7 @@ class DaemonClient(private val context: Context) {
             Socket().use { s ->
                 s.connect(InetSocketAddress("127.0.0.1", PORT), 1000)
                 s.soTimeout = 5000
-                writePlain(DataOutputStream(BufferedOutputStream(s.getOutputStream())), JSONObject().put("cmd", "getClip").put("name", name))
+                writePlain(DataOutputStream(BufferedOutputStream(s.getOutputStream())), JSONObject().put("cmd", "getClip").put("name", name).put("token", LsposedSyncService.localToken ?: ""))
                 val input = DataInputStream(BufferedInputStream(s.getInputStream()))
                 val size = readPlain(input).optInt("size", -1)
                 if (size < 0) return@use false
@@ -131,7 +131,7 @@ class DaemonClient(private val context: Context) {
                 s.soTimeout = 5_000
                 val o = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
                 val i = DataInputStream(BufferedInputStream(s.getInputStream()))
-                writePlain(o, JSONObject().put("cmd", "openOnPc").put("url", url))
+                writePlain(o, JSONObject().put("cmd", "openOnPc").put("url", url).put("token", LsposedSyncService.localToken ?: ""))
                 // The daemon greets first (hello, status), then answers.
                 var r: JSONObject
                 do r = readPlain(i) while (r.optString("event") != "openOnPc")
@@ -164,7 +164,7 @@ class DaemonClient(private val context: Context) {
                     s.connect(InetSocketAddress("127.0.0.1", PORT), 1000)
                     s.soTimeout = 30_000
                     val o = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 256 * 1024))
-                    writePlain(o, JSONObject().put("cmd", "pushImage").put("size", bytes.size))
+                    writePlain(o, JSONObject().put("cmd", "pushImage").put("size", bytes.size).put("token", LsposedSyncService.localToken ?: ""))
                     o.write(bytes)
                     o.flush()
                     val r = readPlain(DataInputStream(BufferedInputStream(s.getInputStream())))
@@ -186,7 +186,7 @@ class DaemonClient(private val context: Context) {
                 Socket().use { s ->
                     s.connect(InetSocketAddress("127.0.0.1", PORT), 1000)
                     val o = DataOutputStream(BufferedOutputStream(s.getOutputStream(), 256 * 1024))
-                    writePlain(o, JSONObject().put("cmd", "sendFile")
+                    writePlain(o, JSONObject().put("cmd", "sendFile").put("token", LsposedSyncService.localToken ?: "")
                         .put("name", name).put("size", size).put("pc", pc ?: ""))
                     val buf = ByteArray(256 * 1024)
                     var left = size

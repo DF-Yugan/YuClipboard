@@ -145,7 +145,9 @@ class LsposedSyncService : Service() {
             val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SyncBoard").apply { mkdirs() }
             var server: IpcServer? = null
             val e = Engine(cfg, b, dl) { ev -> runCatching { server?.broadcast(ev) } }
-            server = IpcServer.bind { Process.myUid() }
+            val token = java.util.UUID.randomUUID().toString()
+            localToken = token
+            server = IpcServer.bind({ Process.myUid() }) { localToken }
             server.start(e, b)
             ClipPipe.onClip { t -> b.inject(Clip.Text(t)) }
             engineRef = e
@@ -176,6 +178,8 @@ class LsposedSyncService : Service() {
         const val ACTION_CLIP = "app.syncboard.CLIP"
         const val ACTION_CLIP_IMAGE = "app.syncboard.CLIP_IMAGE"
         @Volatile private var engineRef: Engine? = null
+        /** Shared secret for in-process IPC; Android hides /proc/net/tcp from apps. */
+        @Volatile var localToken: String? = null
         @Volatile private var started = false
         fun start(ctx: Context) {
             if (started) return

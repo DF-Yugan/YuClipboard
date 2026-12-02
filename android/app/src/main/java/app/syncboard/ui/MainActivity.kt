@@ -769,6 +769,26 @@ private fun SettingsScreen(
             ) { autoRecover = it; AppPrefs.setAutoRecover(ctx, it) }
         }
 
+        val allFiles = android.os.Environment.isExternalStorageManager()
+        SectionLabel("文件")
+        Group {
+            ActionRow(
+                "所有文件访问权限",
+                if (allFiles) "已开启：电脑的文件面板能看到整个存储"
+                else "未开启：电脑只能看到文件夹列表，看不到里面的文件",
+                if (allFiles) p.muted else p.ink,
+            ) {
+                if (!allFiles) runCatching {
+                    (activity ?: ctx).startActivity(
+                        Intent(
+                            android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:" + ctx.packageName),
+                        )
+                    )
+                }
+            }
+        }
+
         val clients = (conn as? DaemonClient.Conn.Running)?.status?.optJSONArray("clients")
             ?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         if (clients.isNotEmpty()) {

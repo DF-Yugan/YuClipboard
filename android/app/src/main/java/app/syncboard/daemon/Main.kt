@@ -47,7 +47,7 @@ object Main {
         val ctx = ShellContext.init()
 
         val ipc = try {
-            IpcServer.bind { appUid(ctx) }
+            IpcServer.bind({ appUid(ctx) }) { null }
         } catch (e: Exception) {
             if (pairUri != null) IpcServer.sendTo(JSONObject().put("cmd", "pairQr").put("uri", pairUri).put("viaAdb", true))
             println("SyncBoard daemon already running")

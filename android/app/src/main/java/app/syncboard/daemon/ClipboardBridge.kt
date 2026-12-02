@@ -113,7 +113,15 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
      */
     fun setMediaImage(uri: Uri, mime: String) {
         ownUri = uri
-        val clip = ClipData(ClipDescription(LABEL, arrayOf(mime)), ClipData.Item(uri))
+        // Start from ClipData.newUri (the shape input methods and QQ's paste menu expect) and
+        // widen the description to image/* so apps that test hasMimeType("image/*") accept it.
+        val base = ClipData.newUri(ctx.contentResolver, LABEL, uri)
+        val mimes = buildList {
+            for (i in 0 until base.description.mimeTypeCount) add(base.description.getMimeType(i))
+            add("image/*")
+            if (mime.isNotEmpty()) add(mime)
+        }.distinct().toTypedArray()
+        val clip = ClipData(ClipDescription(LABEL, mimes), base.getItemAt(0))
         main.post { cm.setPrimaryClip(clip) }
     }
 
@@ -128,23 +136,51 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         }
     }.onFailure { Log.w(TAG, "MediaStore lookup failed", it) }.getOrNull()
 
-    /** Puts a received image on the clipboard as a MediaStore item, so any app can paste it. */
+    /**
+     * Puts a received image on the clipboard as a MediaStore item, so any app can paste it.
+     *
+     * Reuses one slot (`yuclip-clipboard.png`) and deletes older `yuclip-*` rows, so syncing
+     * images does not keep growing storage.
+     */
     fun setImageRobust(png: ByteArray) {
-        val uri = runCatching {
-            val values = android.content.ContentValues().apply {
-                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "yuclip-${Crypto.randomId()}.png")
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
-                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/YuClipboard")
-                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val resolver = ctx.contentResolver
-            val target = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return setImage(png)
-            resolver.openOutputStream(target)?.use { it.write(png) } ?: return setImage(png)
-            values.clear(); values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            resolver.update(target, values, null, null)
-            target
-        }.getOrNull()
+        val uri = runCatching { writeSlot(png) }.getOrNull()
         if (uri != null) setMediaImage(uri, "image/png") else setImage(png)
+    }
+
+    private fun writeSlot(png: ByteArray): Uri? {
+        val resolver = ctx.contentResolver
+        val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val idCol = arrayOf(android.provider.BaseColumns._ID)
+        val nameSel = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=?"
+        val dirSel = "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        val dir = "Pictures/YuClipboard/"
+        val existing = resolver.query(collection, idCol, "$nameSel AND $dirSel", arrayOf(SLOT_NAME, dir), null)
+            ?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        val pending = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val target = if (existing != null) {
+            android.content.ContentUris.withAppendedId(collection, existing)
+        } else {
+            resolver.insert(collection, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, SLOT_NAME)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, dir)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }) ?: return null
+        }
+        resolver.update(target, pending, null, null)
+        resolver.openOutputStream(target, "wt")?.use { it.write(png) } ?: return null
+        resolver.update(target, android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            put(android.provider.MediaStore.MediaColumns.SIZE, png.size)
+        }, null, null)
+        // Drop files written by earlier versions (one per paste).
+        runCatching {
+            resolver.delete(collection, "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${android.provider.BaseColumns._ID}<>?",
+                arrayOf("yuclip-%", target.lastPathSegment ?: ""))
+        }
+        return target
     }
 
     fun setImage(png: ByteArray) {
@@ -183,6 +219,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
 
     companion object {
         const val LABEL = "SyncBoard"
+        const val SLOT_NAME = "yuclip-clipboard.png"
         const val PROVIDER_AUTHORITY = "app.syncboard.clip"
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         private const val TAG = "SyncBoard"

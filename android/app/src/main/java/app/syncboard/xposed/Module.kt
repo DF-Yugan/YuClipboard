@@ -87,6 +87,15 @@ class Module : IXposedHookLoadPackage {
     private fun forwardImage(context: Context, uri: android.net.Uri) {
         if (uri.authority == "app.syncboard.clip") return          // our own write
         if (uri == lastImageUri) return                            // just forwarded
+        if (uri.authority == "media") {
+            // Images we received from the PC live in Pictures/YuClipboard; forwarding them
+            // back would bounce forever.
+            val path = runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            }.getOrNull()
+            if (path != null && path.contains("YuClipboard")) return
+        }
         val bytes = runCatching {
             context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull() ?: return

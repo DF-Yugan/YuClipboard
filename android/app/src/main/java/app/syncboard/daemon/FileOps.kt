@@ -47,6 +47,14 @@ object FileOps {
         else -> throw OpError("手机端不支持 $op，请更新手机 App")
     }
 
+    /** Android 11+ hides most of shared storage from apps unless the user grants this. */
+    private fun ensureAllFiles() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return
+        if (!android.os.Environment.isExternalStorageManager()) {
+            throw OpError("请在手机 SyncBoard 的「设置」里打开「所有文件访问权限」")
+        }
+    }
+
     private fun ok() = JSONObject().put("ok", true)
 
     private fun roots(): Reply {
@@ -69,7 +77,8 @@ object FileOps {
     /** One page of a directory listing, as a JSON array body; `next` is set while more remain. */
     private fun list(dir: File, offset: Int): Reply {
         if (!dir.isDirectory) throw OpError(if (dir.exists()) "不是文件夹" else "文件夹不存在")
-        val names = dir.list() ?: throw OpError("无法读取这个文件夹")
+        ensureAllFiles()
+        val names = dir.list() ?: throw OpError("无法读取这个文件夹（请在设置里授予「所有文件访问权限」）")
         names.sort()
         val page = names.drop(offset).take(PAGE)
         val arr = JSONArray()
@@ -84,6 +93,7 @@ object FileOps {
     /** Every file and folder under [dir] (relative paths), paged like [list]. */
     private fun walk(dir: File, offset: Int): Reply {
         if (!dir.isDirectory) throw OpError("文件夹不存在")
+        ensureAllFiles()
         val all = walkCache?.takeIf { offset > 0 && it.first == dir.path }?.second ?: buildList {
             fun go(d: File, rel: String) {
                 val kids = d.listFiles() ?: return

@@ -400,7 +400,7 @@ class Engine(
         lastHash = clip.hash
         when (clip) {
             is Clip.Text -> bridge.setText(clip.text)
-            is Clip.Image -> bridge.setImageRobust(clip.png)
+            is Clip.Image -> bridge.setImage(clip.png) // memory provider: no gallery copy, no storage growth
         }
     }
 

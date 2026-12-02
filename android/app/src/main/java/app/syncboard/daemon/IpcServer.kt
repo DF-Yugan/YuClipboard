@@ -30,7 +30,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  *  - {"cmd":"getClip",name} answered with {"size"} then the clipboard image bytes;
  *  - {"cmd":"pushImage",size} then `size` image bytes, put on the PCs' clipboards.
  */
-class IpcServer private constructor(private val server: ServerSocket, private val appUid: () -> Int) {
+class IpcServer private constructor(
+    private val server: ServerSocket,
+    private val appUid: () -> Int,
+    /** Secret held by the in-process client; Android denies /proc/net/tcp to apps, so the
+     *  loopback-port lookup can't identify our own connections. */
+    private val localToken: () -> String? = { null },
+) {
     private val clients = CopyOnWriteArrayList<DataOutputStream>()
     private lateinit var engine: Engine
     private lateinit var bridge: ClipboardBridge
@@ -59,15 +65,17 @@ class IpcServer private constructor(private val server: ServerSocket, private va
         sock.use {
             val input = DataInputStream(BufferedInputStream(sock.getInputStream()))
             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-            val uid = peerUid(sock.port)
-            val owner = uid != null && isOwner(uid)
+            val hello = runCatching { readPlain(input) }.getOrNull() ?: return
+            val token = localToken()
+            val fromSelf = !token.isNullOrEmpty() && hello.optString("token") == token
+            val uid = if (fromSelf) appUid() else peerUid(sock.port)
+            val owner = fromSelf || (uid != null && isOwner(uid))
             if (!owner && (uid == null || !engine.isClient(uid))) {
                 Log.w(Engine.TAG, "ipc: refused connection from port ${sock.port} (uid $uid)")
                 // Tell an unapproved client why, so it can ask the user to approve it.
                 runCatching { writePlain(out, JSONObject().put("event", "denied")) }
                 return
             }
-            val hello = runCatching { readPlain(input) }.getOrNull() ?: return
             if (!owner) {
                 // Approved apps (TwinFile) get files and PC browsing, nothing else.
                 serveClient(hello, input, out)
@@ -293,7 +301,7 @@ class IpcServer private constructor(private val server: ServerSocket, private va
         }
 
         /** Throws if another daemon already holds the port. */
-        fun bind(appUid: () -> Int): IpcServer =
-            IpcServer(ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1")), appUid)
+        fun bind(appUid: () -> Int, localToken: () -> String? = { null }): IpcServer =
+            IpcServer(ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1")), appUid, localToken)
     }
 }
