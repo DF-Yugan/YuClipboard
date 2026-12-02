@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="system">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SyncBoard</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="titlebar" data-tauri-drag-region>
+    <img src="logo.png" alt="" class="tb-logo" data-tauri-drag-region />
+    <span class="tb-title" data-tauri-drag-region>SyncBoard</span>
+    <span class="tb-spacer" data-tauri-drag-region></span>
+    <button class="tb-update" id="updateBadge" title="点击下载并安装新版本" hidden></button>
+    <button class="tb-btn" id="githubBtn" aria-label="GitHub 发布页" title="GitHub 发布页（下载新版本、手机安装包）"><svg viewBox="0 0 16 16" class="gh"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></button>
+    <button class="tb-btn" id="minBtn" aria-label="最小化"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+    <button class="tb-btn close" id="closeBtn" aria-label="关闭到托盘" title="关闭到托盘（轻量模式）"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7"/></svg></button>
+  </div>
+
+  <main>
+    <section class="status-block">
+      <div class="status-line">
+        <span class="dot" id="statusDot"></span>
+        <span class="status-label" id="statusLabel">未连接</span>
+        <label class="pill-switch" id="syncPill" title="点击暂停或恢复剪贴板同步" hidden>
+          <input type="checkbox" id="syncToggle" checked />
+          <span id="syncLabel">同步已开启</span>
+        </label>
+      </div>
+      <h1 id="statusTitle">等待手机连接</h1>
+      <p class="lead" id="statusSub">在手机上打开 SyncBoard 扫码配对</p>
+      <div class="actions">
+        <button class="btn ink" id="sendBtn">
+          <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3"/></svg>
+          发送文件
+        </button>
+        <button class="btn" id="filesBtn" title="在电脑和手机之间浏览、传输、整理文件">
+          <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
+          文件管理
+        </button>
+      </div>
+      <div class="phone-panel" id="phonePanel" hidden>
+        <div class="phone-stats" id="phoneStats"></div>
+        <div class="phone-ctl">
+          <button class="ctl" data-ctl="ring" id="ringBtn" title="让手机响铃（静音时也会响）"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 1112 0v5l1.5 2h-15zM10 20a2 2 0 004 0"/></svg><span>找手机</span></button>
+          <button class="ctl" data-ctl="previous" title="上一首"><svg viewBox="0 0 24 24"><path d="M7 6v12M18 6l-8 6 8 6z"/></svg></button>
+          <button class="ctl" data-ctl="playPause" title="播放 / 暂停"><svg viewBox="0 0 24 24"><path d="M7 5l7 7-7 7zM16 6v12M20 6v12"/></svg></button>
+          <button class="ctl" data-ctl="next" title="下一首"><svg viewBox="0 0 24 24"><path d="M17 6v12M6 6l8 6-8 6z"/></svg></button>
+          <button class="ctl" data-ctl="volumeDown" title="音量 −"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 12h5"/></svg></button>
+          <button class="ctl" data-ctl="volumeUp" title="音量 +"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 12h5M18.5 9.5v5"/></svg></button>
+          <button class="ctl" data-ctl="lock" title="锁定手机屏幕"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg></button>
+          <button class="ctl" data-ctl="link" title="在手机上打开链接"><svg viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>设备</h2>
+        <button class="link" id="addBtn">添加手机</button>
+      </div>
+      <div id="peers" class="group"></div>
+    </section>
+
+    <section id="transfersSection" hidden>
+      <div class="section-head"><h2>传输</h2><button class="link" id="transfersClear">清除</button></div>
+      <div id="transfers" class="group"></div>
+    </section>
+
+    <section id="historySection" hidden>
+      <div class="section-head"><h2>剪贴板历史</h2><button class="link" id="historyClear">清空</button></div>
+      <div id="history" class="group"></div>
+      <p class="fine">只保存在内存里，退出 SyncBoard 即清空。点一条可再次复制到电脑和手机。</p>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>同步</h2></div>
+      <div class="group">
+        <label class="row"><span>文本</span><span class="switch"><input type="checkbox" data-setting="sync_text" /><i></i></span></label>
+        <label class="row"><span>图片</span><span class="switch"><input type="checkbox" data-setting="sync_images" /><i></i></span></label>
+        <label class="row"><span>电脑剪贴板同步到手机<small>关掉后为单向同步：手机复制的内容照常进电脑剪贴板，电脑上复制的不再发到手机</small></span><span class="switch"><input type="checkbox" data-setting="send_to_phone" /><i></i></span></label>
+        <label class="row"><span>手机图片适配剪贴板历史<small>超过约 200 万像素的图片（如整屏截图）缩小后再放进剪贴板，Win+V 里才能看到；会损失一些清晰度</small></span><span class="switch"><input type="checkbox" data-setting="fit_clipboard_history" /><i></i></span></label>
+        <label class="row"><span>自动接收文件</span><span class="switch"><input type="checkbox" data-setting="auto_accept_files" /><i></i></span></label>
+        <div class="row"><span>接收位置<small id="downloadDir"></small></span><span class="row-btns"><button class="btn small" id="downloadPick">更改</button><button class="btn small" id="folderBtn2">打开</button></span></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>短信与通知</h2></div>
+      <div class="group">
+        <label class="row"><span>验证码自动复制<small>手机收到验证码短信时，验证码直接进电脑剪贴板</small></span><span class="switch"><input type="checkbox" data-setting="copy_sms_codes" /><i></i></span></label>
+        <label class="row"><span>用 Windows 通知显示<small>手机发来的验证码、短信和 App 通知；发送哪些在手机 App 设置里选</small></span><span class="switch"><input type="checkbox" data-setting="phone_notifications" /><i></i></span></label>
+        <label class="row notif-sub"><span>电脑上开着微信、QQ 时跳过<small>它们电脑版自己会提醒，避免弹两次（也适用于 TIM、企业微信、钉钉、飞书、Telegram）</small></span><span class="switch"><input type="checkbox" data-setting="skip_running_apps" /><i></i></span></label>
+        <div class="row notif-sub"><span>按 App 设置<small>关掉不想在电脑上看到的 App</small></span><button class="btn small" id="appsBtn">选择</button></div>
+        <div class="row notif-sub"><span>发送测试通知<small>看不到时，检查 Windows「设置 → 系统 → 通知」和「勿扰」</small></span><button class="btn small" id="testNotify">测试</button></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><h2>电脑</h2></div>
+      <div class="group">
+        <div class="row"><span>外观</span>
+          <span class="segmented" id="themePicker">
+            <button data-theme-opt="system">跟随系统</button><button data-theme-opt="light">浅色</button><button data-theme-opt="dark">深色</button>
+          </span>
+        </div>
+        <label class="row"><span>开机自动启动</span><span class="switch"><input type="checkbox" id="autostart" /><i></i></span></label>
+        <label class="row"><span>右键「发送到」菜单</span><span class="switch"><input type="checkbox" id="sendto" /><i></i></span></label>
+        <label class="row"><span>允许已配对设备浏览这台电脑的文件<small>打开后，配对过的 TwinFile 可以浏览、复制、改名和删除这台电脑上的文件（删除进回收站）</small></span><span class="switch"><input type="checkbox" data-setting="allow_remote_browse" /><i></i></span></label>
+        <div class="row"><span>版本<small id="versionInfo"></small></span><button class="btn small" id="updateBtn">检查更新</button></div>
+        <div class="bar update-bar" id="updateBar" hidden><i></i></div>
+      </div>
+    </section>
+
+    <details class="advanced">
+      <summary>高级</summary>
+      <div class="group">
+        <p class="hint">手机重启后服务会停止。若手机开着无线调试，SyncBoard 会自动重新启动它；否则可以插上数据线，或在这里手动启动。</p>
+        <label class="row"><span>手机离线时，插上数据线自动启动服务<small id="adbPath"></small></span><span class="switch"><input type="checkbox" data-setting="auto_adb" /><i></i></span></label>
+        <div class="row"><span>立即启动</span><button class="btn small" id="adbBtn">启动</button></div>
+      </div>
+    </details>
+    <footer>关闭窗口后，SyncBoard 会以轻量模式留在托盘里继续同步。</footer>
+  </main>
+
+  <div class="sheet-backdrop" id="pairSheet" hidden>
+    <div class="sheet wide">
+      <div class="sheet-head">
+        <h3>添加手机</h3>
+        <button class="icon-btn" id="closePair" aria-label="关闭"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7"/></svg></button>
+      </div>
+      <ol class="stepper">
+        <li data-step="1">安装手机 App</li>
+        <li data-step="2">扫码连接</li>
+      </ol>
+
+      <div class="tab" data-pane="install">
+        <div class="qr" id="apkQr"></div>
+        <ol class="steps">
+          <li>用手机相机或浏览器扫描上方二维码，打开发布页</li>
+          <li>在页面下方「Assets」里点 <b id="apkName"></b> 下载，然后安装（需要 Android 10 及以上，无线连接需要 Android 11）</li>
+          <li>已经装过的手机可以直接下一步</li>
+        </ol>
+        <p class="fine">也可以在电脑上打开 <button class="link" id="releasesLink">GitHub 发布页</button>，把 <b id="apkName2"></b> 传到手机上安装。</p>
+        <div class="sheet-actions"><button class="btn ink" id="toConnect">已安装，下一步</button></div>
+      </div>
+
+      <div class="tab" data-pane="wifi" hidden>
+        <div class="qr" id="wifiQr"></div>
+        <ol class="steps">
+          <li>打开手机上的 SyncBoard，按它的提示扫描上方二维码：
+            <br>· 第一次使用或手机重启后：App 会带你打开无线调试，再用「使用二维码配对设备」扫码
+            <br>· 手机服务已在运行：直接点 App 里的「扫码配对」</li>
+          <li>其余步骤自动完成（手机和电脑连同一个 Wi-Fi）</li>
+        </ol>
+        <p class="fine alt">
+          <button class="link" data-go="install">‹ 上一步</button>
+          <button class="link" data-go="usb">改用数据线</button>
+          <button class="link" data-go="hotspot">扫码后没反应？用电脑热点</button>
+        </p>
+        <p class="fine">无法扫码时，在手机 App 的「添加电脑」里输入 <b id="ips"></b></p>
+      </div>
+
+      <div class="tab" data-pane="hotspot" hidden>
+        <div class="qr" id="hotspotQr"></div>
+        <ol class="steps">
+          <li>用手机相机扫描上方二维码，连接电脑热点 <b id="hotspotName"></b></li>
+          <li>连上后点 <button class="link" data-go="wifi">下一步</button>，再扫无线调试的二维码</li>
+        </ol>
+      </div>
+
+      <div class="tab" data-pane="usb" hidden>
+        <div class="usb-art"><svg viewBox="0 0 64 40"><rect x="4" y="6" width="22" height="30" rx="4"/><path d="M26 21h12m0 0v-4h8v8h-8v-4m8 0h10"/></svg></div>
+        <ol class="steps">
+          <li>打开手机上的 SyncBoard，按提示打开开发者选项和 <b>USB 调试</b></li>
+          <li>用数据线连接电脑，在手机弹窗中点「允许」</li>
+          <li>其余步骤自动完成</li>
+        </ol>
+        <p class="fine alt"><button class="link" data-go="wifi">‹ 返回扫码连接</button></p>
+      </div>
+
+      <div class="setup-status" id="setupStatus" hidden><span class="spinner"></span><span id="setupText"></span></div>
+    </div>
+  </div>
+
+  <div class="sheet-backdrop" id="codeSheet" hidden>
+    <div class="sheet narrow">
+      <h3 id="codeTitle">配对请求</h3>
+      <p class="muted">确认手机上显示的数字与下方一致</p>
+      <div class="code" id="codeDigits"></div>
+      <div class="sheet-actions">
+        <button class="btn" id="rejectBtn">拒绝</button>
+        <button class="btn ink" id="acceptBtn">接受</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-backdrop" id="linkSheet" hidden>
+    <form class="sheet" id="linkForm">
+      <h3>在手机上打开链接</h3>
+      <input class="field" id="linkInput" placeholder="https://" spellcheck="false" autocomplete="off" />
+      <div class="sheet-actions">
+        <button type="button" class="btn" id="linkCancel">取消</button>
+        <button type="submit" class="btn ink">打开</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="sheet-backdrop" id="appsSheet" hidden>
+    <div class="sheet">
+      <h3>App 通知</h3>
+      <div id="appsList" class="apps-list"></div>
+      <div class="sheet-actions">
+        <button type="button" class="btn ink" id="appsDone">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet-backdrop" id="aliasSheet" hidden>
+    <form class="sheet" id="aliasForm">
+      <h3>设备备注</h3>
+      <input class="field" id="aliasInput" maxlength="40" spellcheck="false" autocomplete="off" />
+      <p class="fine" id="aliasHint" style="margin-bottom: 18px"></p>
+      <div class="sheet-actions">
+        <button type="button" class="btn" id="aliasCancel">取消</button>
+        <button type="submit" class="btn ink">保存</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="drop" id="drop" hidden><div>松开即可发送到手机</div></div>
+  <div class="toasts" id="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>
