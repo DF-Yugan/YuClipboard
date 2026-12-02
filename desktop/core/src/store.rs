@@ -96,7 +96,7 @@ pub struct Store {
 
 impl Store {
     pub fn open(dir: &Path) -> Result<Store> {
-        std::fs::create_dir_all(dir)?;
+        std::fs::create_dir_all(dir).map_err(|e| anyhow::anyhow!("create_dir_all {dir:?}: {e}"))?;
         let path = dir.join("config.json");
         let config = match std::fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)?,
@@ -114,8 +114,8 @@ impl Store {
 
     pub fn save(&self) -> Result<()> {
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.config)?)?;
-        std::fs::rename(&tmp, &self.path)?;
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&self.config)?).map_err(|e| anyhow::anyhow!("write {tmp:?}: {e}"))?;
+        std::fs::rename(&tmp, &self.path).map_err(|e| anyhow::anyhow!("rename {:?} -> {:?}: {e}", tmp, self.path))?;
         Ok(())
     }
 

@@ -68,14 +68,19 @@ fn show_window(app: &AppHandle) {
         let _ = w.set_focus();
         return;
     }
-    if let Err(e) = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+    let plain = std::env::var_os("YUCLIP_PLAIN_WINDOW").is_some();
+    let mut b = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("SyncBoard")
         .inner_size(420.0, 660.0)
-        .min_inner_size(360.0, 480.0)
-        .decorations(false)
-        .shadow(true)
-        .center()
-        .build()
+        .min_inner_size(360.0, 480.0);
+    if !plain {
+        b = b.decorations(false).shadow(true);
+    }
+    #[cfg(windows)]
+    {
+        b = b.data_directory(config_dir().join("webview2"));
+    }
+    if let Err(e) = b.center().build()
     {
         eprintln!("[app] cannot create window: {e}");
     }
@@ -784,10 +789,53 @@ fn spawn_auto_adb(app: AppHandle) {
 }
 
 fn config_dir() -> PathBuf {
-    std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| ".".into()).join("SyncBoard")
+    if let Some(p) = std::env::var_os("YUCLIP_DATA") {
+        return PathBuf::from(p);
+    }
+    let roaming = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ".".into())
+        .join("SyncBoard");
+    if std::fs::create_dir_all(&roaming).is_ok() {
+        return roaming;
+    }
+    eprintln!("[app] cannot use {roaming:?}, falling back to LOCALAPPDATA");
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| ".".into())
+        .join("SyncBoard");
+    if std::fs::create_dir_all(&local).is_ok() {
+        return local;
+    }
+    eprintln!("[app] cannot use {local:?}, falling back to .data next to the exe");
+    let side = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_else(|| ".".into())
+        .join(".data");
+    let _ = std::fs::create_dir_all(&side);
+    side
 }
 
 fn main() {
+    let log_path = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("syncboard.log")))
+        .unwrap_or_else(|| PathBuf::from("syncboard.log"));
+    let lp = log_path.clone();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&lp) {
+            let _ = writeln!(f, "[panic] {info}");
+        }
+    }));
+    // WebView2 keeps its user data under %LOCALAPPDATA% by default, which some
+    // locked-down machines deny; keep it beside the config instead.
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        let dir = config_dir().join("webview2");
+        let _ = std::fs::create_dir_all(&dir);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
+    }
     let args: Vec<String> = std::env::args().collect();
     update::cleanup();
     let app = tauri::Builder::default()
@@ -815,7 +863,7 @@ fn main() {
                 let sync = syncboard_core::sync::start(engine.clone(), rx, move |ev| on_engine_event(&h, ev));
                 Ok::<_, anyhow_like::Error>((engine, sync))
             })
-            .map_err(|e| format!("无法启动：{e}（端口 {PORT} 是否被占用？）"))?;
+            .map_err(|e| format!("无法启动：{e:#}（端口 {PORT} 是否被占用？）"))?;
             app.manage(App {
                 engine,
                 sync,

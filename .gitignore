@@ -43,3 +43,7 @@ _ops/ssh/
 _ops/*.log
 _ops/*.pyc
 local.properties
+
+# local runtime data
+.rundata/
+desktop/target/debug/.data/
