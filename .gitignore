@@ -47,3 +47,5 @@ local.properties
 # local runtime data
 .rundata/
 desktop/target/debug/.data/
+__pycache__/
+*.pyc
