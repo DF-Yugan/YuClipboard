@@ -8,31 +8,65 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Environment
 import android.os.IBinder
+import android.os.Process
 import android.util.Log
+import app.syncboard.daemon.Clip
+import app.syncboard.daemon.ClipboardBridge
+import app.syncboard.daemon.Config
+import app.syncboard.daemon.Engine
+import app.syncboard.daemon.IpcServer
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 
 /**
- * Keeps the LSPosed clipboard pipe alive while the app is in the background, and (next
- * step) hosts the sync engine in-process instead of the adb shell daemon.
+ * In-app replacement for the adb shell daemon: hosts the sync engine in the app process,
+ * fed by the LSPosed module inside SystemUI (see [ClipPipe]). The IPC server is the same
+ * one the daemon uses, so the existing UI works unchanged.
  */
 class LsposedSyncService : Service() {
+    private fun log(msg: String) {
+        android.util.Log.i("YuClip", msg)
+        runCatching {
+            val f = File(getExternalFilesDir(null) ?: filesDir, "bridge.log")
+            f.appendText(SimpleDateFormat("HH:mm:ss.SSS").format(Date()) + " " + msg + "\n")
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH, "¼ôÌù°åÇÅ½Ó", NotificationManager.IMPORTANCE_MIN))
+        nm.createNotificationChannel(NotificationChannel(CH, "åŒæ­¥æœåŠ¡", NotificationManager.IMPORTANCE_MIN))
         val n = Notification.Builder(this, CH)
             .setSmallIcon(app.syncboard.R.drawable.ic_tile)
-            .setContentTitle("YuClipboard ¼ôÌù°åÇÅ½Ó")
-            .setContentText("LSPosed Ä£¿éÒÑÁ¬½Ó")
+            .setContentTitle("YuClipboard åŒæ­¥æœåŠ¡")
+            .setContentText("LSPosed å‰ªè´´æ¿æ¡¥æŽ¥å·²å¯ç”¨")
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(9, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(9, n)
+
+        log("service onCreate")
+        ClipPipe.appContext = applicationContext
         ClipPipe.start()
-        ClipPipe.onClip { text ->
-            Log.i("YuClip", "engine sees: " + text.take(40))
+        log("ClipPipe started")
+        try {
+            val b = ClipboardBridge(applicationContext, external = true)
+            val cfg = Config.load(File(filesDir, "engine.json"))
+            val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SyncBoard").apply { mkdirs() }
+            var server: IpcServer? = null
+            val e = Engine(cfg, b, dl) { ev -> runCatching { server?.broadcast(ev) } }
+            server = IpcServer.bind { Process.myUid() }
+            server.start(e, b)
+            ClipPipe.onClip { t -> b.inject(Clip.Text(t)) }
+            e.start()
+            log("engine started in-app, port 53317")
+        } catch (t: Throwable) {
+            log("engine failed: " + android.util.Log.getStackTraceString(t))
         }
     }
 
@@ -40,9 +74,12 @@ class LsposedSyncService : Service() {
 
     companion object {
         private const val CH = "bridge"
+        @Volatile private var started = false
         fun start(ctx: Context) {
+            if (started) return
+            started = true
             runCatching { ctx.startForegroundService(Intent(ctx, LsposedSyncService::class.java)) }
-                .onFailure { Log.w("YuClip", "bridge service not started", it) }
+                .onFailure { Log.w("YuClip", "service not started", it); started = false }
         }
     }
 }

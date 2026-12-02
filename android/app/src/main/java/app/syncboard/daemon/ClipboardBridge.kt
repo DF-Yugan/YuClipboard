@@ -36,10 +36,20 @@ private fun ByteArray.toHexString() = joinToString("") { "%02x".format(it) }
  * Images we put on the clipboard stay in memory here; [app.syncboard.ipc.ClipProvider]
  * fetches them over IPC when another app pastes.
  */
-class ClipboardBridge(context: Context) {
+class ClipboardBridge(context: Context, private val external: Boolean = false) {
     private val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     val resolver: android.content.ContentResolver = context.contentResolver
     private val main = Handler(Looper.getMainLooper())
+    private val externalQueue = java.util.concurrent.ConcurrentLinkedQueue<Clip>()
+    private val externalListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
+    @Volatile private var lastSetText: String? = null
+
+    /** LSPosed module saw a new clip; wake the engine. */
+    fun inject(clip: Clip) {
+        if (clip is Clip.Text && clip.text == lastSetText) return
+        externalQueue.add(clip)
+        externalListeners.forEach { runCatching { it() } }
+    }
     private var lastTimestamp = -1L
     @Volatile private var image: Pair<String, ByteArray>? = null
 
@@ -47,6 +57,7 @@ class ClipboardBridge(context: Context) {
 
     /** [onChange] runs on the main looper; do the reading elsewhere. */
     fun listen(onChange: () -> Unit) {
+        if (external) { externalListeners.add(onChange); return }
         main.post { cm.addPrimaryClipChangedListener { onChange() } }
     }
 
@@ -55,6 +66,7 @@ class ClipboardBridge(context: Context) {
      * read through the `content` command), so call it off the main thread.
      */
     fun readIfNew(maxImage: Int): Clip? {
+        if (external) return externalQueue.poll()
         val clip = cm.primaryClip ?: return null
         val desc = clip.description
         val ts = desc.timestamp
@@ -87,6 +99,7 @@ class ClipboardBridge(context: Context) {
     }
 
     fun setText(text: String) {
+        lastSetText = text
         main.post { cm.setPrimaryClip(ClipData.newPlainText(LABEL, text)) }
     }
 

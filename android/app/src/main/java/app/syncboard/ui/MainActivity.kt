@@ -301,9 +301,7 @@ private fun HomeScreen(
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Gap) {
                     InkButton("发送文件", Modifier.weight(1f), enabled = online.isNotEmpty()) { pickFiles.launch(arrayOf("*/*")) }
-                    LineButton(if (list.isEmpty() || repair) "扫码配对" else "添加电脑", Modifier.weight(1f)) {
-                        if (list.isEmpty() || repair) onScan() else showAdd = true
-                    }
+                    LineButton("添加电脑", Modifier.weight(1f)) { showAdd = true }
                 }
 
                 SectionLabel("电脑")

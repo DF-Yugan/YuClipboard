@@ -41,11 +41,22 @@ object ClipPipe {
         Thread({
             while (true) {
                 val c = try { s.accept() } catch (e: Exception) { break }
+                logLine("module connected")
                 Thread({ read(c) }, "clip-pipe").apply { isDaemon = true }.start()
             }
         }, "clip-pipe-accept").apply { isDaemon = true }.start()
         Log.i(TAG, "ClipPipe listening")
     }
+
+    private fun logLine(m: String) {
+        runCatching {
+            val ctx = appContext ?: return
+            java.io.File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "clip.log")
+                .appendText(System.currentTimeMillis().toString() + " " + m + "\n")
+        }
+    }
+
+    @Volatile var appContext: android.content.Context? = null
 
     private fun read(c: LocalSocket) {
         try {
@@ -59,6 +70,7 @@ object ClipPipe {
                     lastText = text
                     lastTs = o.optLong("ts", System.currentTimeMillis())
                     Log.i(TAG, "clip from module: " + text.length + " chars")
+                    logLine("clip " + text.length + " chars: " + text.take(30))
                     listeners.forEach { runCatching { it(text) } }
                 }
             }

@@ -27,7 +27,16 @@
 
 **出口标准**：家里 WiFi 下五件事全部可用，不依赖 adb。
 
-## M2' LSPosed-only 改造（5–7 天）
+## M2' SystemUI 引擎改造（7–10 天）
+
+> 依据 ADR-0017：引擎迁入 SystemUI，App 退化为按需 UI。
+
+- P0 模块入口 + 最小引擎（配置、日志、心跳）
+- P1 剪贴板文字双向（LAN 直连 + 写回 + 回环抑制）
+- P2 局域网发现 + App 打开自动连接
+- P3 短信/通知截获（system_server）→ 服务器 → AI 精简 → 电脑
+- P4 文件/图片按需传输（含电脑→手机不解锁落盘）
+- P5 LAN/WAN 自动切换
 
 - [ ] 新增 Xposed 模块：作用域 `com.android.systemui`，监听剪贴板 → LocalSocket 投递
 - [ ] App 内同步引擎 + 前台服务（dataSync），替代 shell 守护进程

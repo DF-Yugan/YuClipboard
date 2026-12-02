@@ -159,7 +159,7 @@ function setStatus(stage, text) {
 
 async function showTab(name) {
   tab = name;
-  document.querySelectorAll(".stepper li").forEach((li) => li.classList.toggle("on", li.dataset.step === (name === "install" ? "1" : "2")));
+  document.querySelectorAll(".stepper li").forEach((li) => li.classList.toggle("on", li.dataset.step === (name === "install" ? "2" : "1")));
   document.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== name));
   clearInterval(qrTimer);
   setStatus("", "");
@@ -207,8 +207,8 @@ async function showTab(name) {
 
 function openPair() {
   $("pairSheet").hidden = false;
-  // One linear path: install the app, then scan the wireless debugging code.
-  showTab("install");
+  // v1 只支持 LSPosed：直接给 App 配对二维码，adb 无线调试那条路不再作为入口。
+  showTab("app");
 }
 
 function closePair() {
@@ -220,7 +220,7 @@ function closePair() {
 }
 
 document.querySelectorAll("[data-go]").forEach((b) => (b.onclick = () => showTab(b.dataset.go)));
-$("toConnect").onclick = () => showTab("wifi");
+$("toConnect").onclick = () => showTab("app");
 
 listen("setup", (e) => {
   const { stage, text } = e.payload;
