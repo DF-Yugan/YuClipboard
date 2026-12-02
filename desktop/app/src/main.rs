@@ -189,17 +189,25 @@ fn set_hotkey(app: AppHandle, st: St, hotkey: String) -> Result<(), String> {
 
 fn state_json(st: &App) -> Value {
     let connected = st.engine.connected();
-    let peers: Vec<Value> = st
-        .engine
-        .peers()
-        .into_iter()
-        .map(|p| {
-            let c = connected.iter().find(|(id, ..)| *id == p.id);
-            json!({"id": p.id, "name": p.display_name(), "model": p.name, "alias": p.alias, "platform": p.platform, "app": p.app,
-                   "connected": c.is_some(), "addr": c.map(|c| c.2.clone()).or(p.last_addr),
-                   "keyMismatch": st.engine.key_mismatch(&p.id)})
-        })
-        .collect();
+    // The phone can live under two ids (its app engine and the shell daemon keep
+    // separate configs), and both records share the phone's name and LAN
+    // address. List each physical device once, preferring the connected record.
+    let mut list = st.engine.peers();
+    list.sort_by_key(|p| !connected.iter().any(|(id, ..)| id == &p.id));
+    let mut seen: Vec<(String, Option<String>)> = Vec::new();
+    let mut peers: Vec<Value> = Vec::new();
+    for p in list {
+        let c = connected.iter().find(|(id, ..)| *id == p.id);
+        let addr = c.map(|c| c.2.clone()).or_else(|| p.last_addr.clone());
+        let key = (p.display_name().to_string(), addr.clone());
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        peers.push(json!({"id": p.id, "name": p.display_name(), "model": p.name, "alias": p.alias, "platform": p.platform, "app": p.app,
+                "connected": c.is_some(), "addr": addr,
+                "keyMismatch": st.engine.key_mismatch(&p.id)}));
+    }
     let settings = st.engine.with_store(|s| s.config.settings.clone());
     let download_dir = st.engine.with_store(|s| s.download_dir());
     let adb = adb::find(settings.adb_path.as_deref());
