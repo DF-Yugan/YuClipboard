@@ -53,6 +53,11 @@ class Module : IXposedHookLoadPackage {
             }
         }
         XposedBridge.log("[YuClip] clipboard listener registered")
+        try {
+            SystemUiEngine.start(ctx)
+        } catch (t: Throwable) {
+            XposedBridge.log("[YuClip] SystemUiEngine failed: $t")
+        }
     }
 
     private fun forward(cm: ClipboardManager) {
