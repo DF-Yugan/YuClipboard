@@ -169,3 +169,29 @@
 
 裁决：手机后台不监听、不同步剪贴板图片，避免 SystemUI 里解码大图与额外内存；
 图片与文件统一走 App 打开后的按需传输（ADR-0020）。
+
+## ADR-0022（已定）云中继服务器自建在 8.159.140.16，复用现有 nginx 与证书
+
+裁决：`clip-server`（Rust/axum）监听 `127.0.0.1:8094`，nginx 以 `api.` / `relay.` / `status.df-yugan.online`
+三个子域反代，证书复用 `api.df-yugan.online` 的 SAN；8091/8092/8093 与静态站不动。
+WS 走 `proxy_http_version 1.1` + Upgrade + 3600s 读超时，部署前 `nginx -t`，备份在 `/root/nginx-backup-clip-*.tgz`。
+
+## ADR-0023（已定）QQ 邮箱授权码与 DeepSeek key 存 SQLite，不进 /etc 环境文件
+
+裁决：客户端 `/v1/mail/test` 与 `/v1/settings` 写入 `settings` 表（`mail_user`/`mail_pass`/`mail_enabled`），
+服务器 IMAP 线程每次重连前读库；`/etc/clip-server.env` 只留 `CLIP_SECRET`、`CLIP_BIND`、`CLIP_DB` 等启动必需项。
+理由：授权码只能由客户端填写，写 `/etc` 需要 root 且不能热更新。
+代价：`mail_pass` 在 `state.db` 里明文（目录 750 clip:clip），文档与设置页已如实说明；接口只写不读、日志不打印。
+
+## ADR-0024（已定）安卓端云中继优先复用现有 53317 广播探测，不强制组播
+
+裁决：安卓「添加电脑」面板用已有的 UDP 广播 `discover`/`here` 找 PC（MIUI 常丢弃组播）；
+桌面「添加设备」面板按 §12.4 用组播 `224.0.0.171:53319`（TTL 1，三条 100/400/1000ms 内连发），
+收到公告后 TCP `hello` 探测确认才展示。两边都只在面板打开时搜索，关闭即停。
+电脑↔电脑配对复用 `pair_code` 路径（6 位码两屏对照，目标端弹确认），配对后 `adopt_peer` 落库。
+
+## ADR-0025（已定）插件式「通知落手机」用显式包名广播
+
+裁决：手机端收到云端 push 后发 `am broadcast -a app.syncboard.CLOUD_NOTIFY -p app.syncboard`，
+由 App 内 `CloudNotifyReceiver` 建通知；不带 `-p` 时 MIUI 会吞掉后台广播。
+注意 `cmd notification post` 在 MIUI 上从 shell uid 发出的通知不会入库，不能用作跨进程通知通道。
