@@ -1,0 +1,16 @@
+[package]
+name = "yuclip"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[[bin]]
+name = "yuclip"
+path = "src/main.rs"
+
+[dependencies]
+yuclip-protocol = { path = "../../crates/protocol" }
+yuclip-lan = { path = "../../crates/lan" }
+arboard = { version = "3", features = ["wayland-data-control"] }
+sha2 = "0.10"
+rand = "0.8"

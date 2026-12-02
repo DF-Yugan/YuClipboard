@@ -1,0 +1,20 @@
+[package]
+name = "yuclip-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "YuClipboard protocol: framing, messages, encrypted session"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+base64 = "0.22"
+sha2 = "0.10"
+hkdf = "0.12"
+aes-gcm = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand = "0.8"
+
+[dev-dependencies]
+hex = "0.4"
