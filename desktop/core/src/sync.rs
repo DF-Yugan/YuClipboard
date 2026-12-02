@@ -92,6 +92,20 @@ impl ClipSync {
         }
     }
 
+    /// Shows text on this PC's clipboard without echoing it back to the phone
+    /// (used for verification codes that arrived through the cloud relay).
+    pub fn write_local(&self, text: String) {
+        let c = ClipContent::Text(text);
+        if c.hash() == *self.last.lock().unwrap() {
+            return;
+        }
+        *self.last.lock().unwrap() = c.hash();
+        if let Some(w) = self.writer.lock().unwrap().as_ref() {
+            w.write(c.clone());
+        }
+        self.remember(&c, "phone");
+    }
+
     fn on_local(&self, c: ClipContent) {
         let h = c.hash();
         #[cfg(debug_assertions)]

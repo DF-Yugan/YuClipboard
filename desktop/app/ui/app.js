@@ -693,12 +693,139 @@ $("hotkeySheet").onclick = (e) => {
   if (e.target.id === "hotkeySheet") $("hotkeySheet").hidden = true;
 };
 
+// ---------- cloud relay ----------
+let cloud = null;
+
+async function refreshCloud() {
+  try {
+    cloud = await invoke("cloud_status");
+  } catch (e) {
+    cloud = null;
+  }
+  renderCloud();
+}
+
+function fmtTime(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function renderCloud() {
+  if (!cloud) return;
+  $("cloudEnabled").checked = !!cloud.enabled;
+  $("cloudPill").hidden = !cloud.connected;
+  $("cloudNotif").checked = !!cloud.notifications;
+  $("cloudMail").checked = !!cloud.mail;
+  $("cloudBindBtn").textContent = cloud.bound ? "重新绑定" : "绑定";
+  $("cloudDeviceHint").textContent = cloud.bound
+    ? `已绑定 ${cloud.device}${cloud.connected ? " · 云端在线" : cloud.lastError ? ` · ${cloud.lastError}` : " · 离线"}`
+    : "尚未绑定 · 在 status.df-yugan.online 查看 6 位绑定码";
+  document.querySelectorAll("#cloudRetention button").forEach((b) => b.classList.toggle("on", Number(b.dataset.days) === Number(cloud.retention)));
+}
+
+async function loadCloudHistory() {
+  const box = $("cloudHistoryGroup");
+  if (!box.hidden) {
+    box.hidden = true;
+    $("cloudHistoryClear").hidden = true;
+    return;
+  }
+  try {
+    const data = await invoke("cloud_history", { before: null, limit: 40 });
+    const items = data.items || [];
+    $("cloudServerInfo").textContent = `服务器保留 ${data.retention_days === 0 ? "永久" : data.retention_days + " 天"} · ${data.total} 条`;
+    box.innerHTML = items.length
+      ? items.map((n) => `<div class="item"><div class="meta"><div class="name">${esc(n.app || n.package || "邮件")}${n.code ? `<span class="model">验证码 ${esc(n.code)}</span>` : ""}</div><div class="sub">${esc(n.summary || "")} · ${esc(n.kind === "mail" ? "邮件" : n.category)} · ${esc(fmtTime(n.ts))}</div></div></div>`).join("")
+      : '<div class="empty">没有记录</div>';
+    box.hidden = false;
+    $("cloudHistoryClear").hidden = items.length === 0;
+  } catch (e) {
+    toast(String(e), "error");
+  }
+}
+
+$("cloudEnabled").onchange = async (e) => {
+  try {
+    cloud = await invoke("cloud_set_enabled", { enabled: e.target.checked });
+    renderCloud();
+    toast(e.target.checked ? "云端中继已开启" : "云端中继已关闭");
+  } catch (err) {
+    toast(String(err), "error");
+  }
+};
+$("cloudBindBtn").onclick = () => {
+  const row = $("cloudCodeRow");
+  row.hidden = !row.hidden;
+  if (!row.hidden) $("cloudCode").focus();
+};
+$("cloudCodeOk").onclick = async () => {
+  const code = $("cloudCode").value.trim();
+  if (!/^\d{6}$/.test(code)) return toast("请输入 6 位数字", "error");
+  try {
+    const r = await invoke("cloud_enroll", { code, name: null });
+    $("cloudCode").value = "";
+    $("cloudCodeRow").hidden = true;
+    toast(`绑定成功：${r.device}`);
+    refreshCloud();
+  } catch (e) {
+    toast(String(e), "error");
+  }
+};
+$("cloudNotif").onchange = async (e) => {
+  cloud = await invoke("cloud_update_prefs", { notifications: e.target.checked, retention: null, mail: null });
+  renderCloud();
+};
+$("cloudMail").onchange = async (e) => {
+  try {
+    cloud = await invoke("cloud_update_prefs", { notifications: null, retention: null, mail: e.target.checked });
+    renderCloud();
+  } catch (err) {
+    toast(String(err), "error");
+    refreshCloud();
+  }
+};
+$("cloudRetention").onclick = async (e) => {
+  const b = e.target.closest("button[data-days]");
+  if (!b) return;
+  cloud = await invoke("cloud_update_prefs", { notifications: null, retention: Number(b.dataset.days), mail: null });
+  renderCloud();
+};
+$("cloudHistoryBtn").onclick = loadCloudHistory;
+$("cloudHistoryClear").onclick = async () => {
+  if (!confirm("清空服务器上的通知历史？")) return;
+  await invoke("cloud_history_clear");
+  toast("已清空");
+  loadCloudHistory();
+  loadCloudHistory();
+};
+$("mailTestBtn").onclick = async () => {
+  const user = $("mailUser").value.trim();
+  const pass = $("mailPass").value.trim();
+  if (!user || !pass) return toast("请输入邮箱和授权码", "error");
+  $("mailTestResult").textContent = "连接中…";
+  try {
+    await invoke("cloud_mail_test", { user, pass });
+    $("mailTestResult").textContent = "已保存，IMAP 连接正常";
+    $("mailPass").value = "";
+    toast("邮箱已保存");
+  } catch (e) {
+    $("mailTestResult").textContent = String(e);
+  }
+};
+
 // Only while this window exists (it is destroyed in light mode): no background polling.
 function tick() {
   if (document.visibilityState !== "visible") return;
   refreshHistory();
 }
 setInterval(tick, 4000);
+setInterval(() => document.visibilityState === "visible" && refreshCloud(), 15000);
+refreshCloud();
+listen("cloud", (e) => {
+  if (e.payload && e.payload.connected !== undefined) refreshCloud();
+});
+listen("cloud-clip", () => toast("验证码已复制到剪贴板"));
 statusTimer = setInterval(() => document.visibilityState === "visible" && refreshPhoneStatus(), 30000);
 window.addEventListener("focus", () => {
   refreshHistory();

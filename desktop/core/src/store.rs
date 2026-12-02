@@ -64,6 +64,19 @@ pub struct Settings {
     pub mirror_auto: bool,
     /// Global shortcut that shows/hides the panel, e.g. "Alt+C".
     pub hotkey: String,
+    // ---------- cloud relay (P2) ----------
+    /// Connect to the cloud relay so the phone can reach this PC off-LAN.
+    pub cloud_enabled: bool,
+    /// Server-side device id (`dev_...`) for this PC.
+    pub cloud_device: Option<String>,
+    /// Ed25519 secret for the cloud device (hex); the same key pairs on any reinstall.
+    pub cloud_secret: Option<String>,
+    /// Phone notifications arrive here (off-LAN).
+    pub cloud_notifications: bool,
+    /// History retention pushed to the server: 0, 1, 3, 7, 30, 90 days.
+    pub cloud_retention: i64,
+    /// QQ mail relay on the server (P3).
+    pub cloud_mail: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +100,12 @@ impl Default for Settings {
             mirror_quality: "smooth".into(),
             mirror_auto: false,
             hotkey: "Alt+C".into(),
+            cloud_enabled: false,
+            cloud_device: None,
+            cloud_secret: None,
+            cloud_notifications: true,
+            cloud_retention: 30,
+            cloud_mail: false,
         }
     }
 }
