@@ -66,6 +66,7 @@ object DeviceOpsModule {
         "media" -> if (req.optString("action") == "lock") lock(ctx) else media(ctx, req.optString("action"))
         "open" -> open(ctx, req.optString("url"))
         "clip" -> setClip(ctx, req.optString("text"))
+        "clipread" -> readClip(ctx)
         else -> throw IllegalArgumentException("不支持")
     }
 
@@ -78,11 +79,28 @@ object DeviceOpsModule {
         if (text.isEmpty()) throw IllegalArgumentException("空内容")
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: throw IllegalStateException("没有剪贴板")
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            runCatching { cm.setPrimaryClip(ClipData.newPlainText("SyncBoard", text)) }
-                .onFailure { SystemUiEngine.log("set clip failed: ${it.message}") }
+        // 同步写：只有写在本线程才能立刻回读，确认 HyperOS 没把写入丢掉。
+        val err = runCatching { cm.setPrimaryClip(ClipData.newPlainText("SyncBoard", text)) }
+            .exceptionOrNull()
+        if (err != null) {
+            SystemUiEngine.log("set clip failed: ${err.message}")
+            return JSONObject().put("ok", false).put("error", err.message ?: err.javaClass.simpleName)
         }
-        return ok()
+        val back = runCatching {
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+        }.getOrNull().orEmpty()
+        if (back != text) SystemUiEngine.log("set clip not applied: wanted $text, read ${back.ifEmpty { "-" }}")
+        return JSONObject().put("ok", true).put("applied", back == text)
+    }
+
+    /** 读回剪贴板：用来确认写入真的生效（MIUI 有时会静默丢弃后台写入）。 */
+    private fun readClip(ctx: Context): JSONObject {
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: throw IllegalStateException("没有剪贴板")
+        val text = runCatching {
+            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+        }.getOrNull().orEmpty()
+        return JSONObject().put("ok", true).put("text", text.take(60))
     }
 
     private fun ok() = JSONObject().put("ok", true)

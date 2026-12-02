@@ -166,6 +166,13 @@
             </intent-filter>
         </receiver>
 
+        <activity
+            android:name=".ui.CopyCodeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <provider
             android:name=".ipc.ClipProvider"
             android:authorities="app.syncboard.clip"

@@ -230,7 +230,7 @@ class Engine(
         if (category == "verification" && code.isNotEmpty()) writeClip(code)
         val title = if (category == "verification") "$app · 验证码" else app
         val body = summary.ifBlank { "新通知" }
-        val show = notify ?: { t: String, x: String -> Cloud.notifyPhone(t, x) }
+        val show = notify ?: { t: String, x: String -> Cloud.notifyPhone(t, x, code) }
         runCatching { show(title, body) }.onFailure { DaemonLog.w("cloud notify failed: ${it.message}") }
         DaemonLog.i("cloud push: $category from $app")
     }

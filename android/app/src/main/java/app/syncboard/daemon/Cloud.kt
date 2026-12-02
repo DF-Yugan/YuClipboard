@@ -339,16 +339,20 @@ object Cloud {
     }
 
     /** Pops a notification on the phone through the app, whose context may post it. */
-    fun notifyPhone(title: String, text: String) {
+    fun notifyPhone(title: String, text: String, code: String = "") {
         runCatching {
-            ProcessBuilder(
+            val cmd = mutableListOf(
                 "am", "broadcast", "-a", "app.syncboard.CLOUD_NOTIFY",
                 // The package flag is what wakes the receiver under MIUI; without it
                 // the broadcast completes but nothing is shown.
                 "-p", "app.syncboard",
                 "--es", "title", title.take(60),
                 "--es", "text", text.take(400),
-            ).redirectErrorStream(true).start().inputStream.close()
+            )
+            if (code.isNotEmpty()) {
+                cmd += listOf("--es", "code", code)
+            }
+            ProcessBuilder(cmd).redirectErrorStream(true).start().inputStream.close()
         }.onFailure { Log.w(TAG, "notification broadcast failed", it) }
     }
 }
