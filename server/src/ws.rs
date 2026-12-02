@@ -82,7 +82,13 @@ async fn serve(state: AppState, socket: WebSocket, device: Option<String>) -> Re
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
     state.hub.register(&device, out_tx.clone());
 
-    // Replay anything queued while the device was away (max 3 tries each).
+    tracing::info!(device = %device, "ws connected");
+    let _ = out_tx.send(
+        json!({"t":"ready","device":device,"account":"home","ts":now_ms()}).to_string(),
+    );
+
+    // Replay anything queued while the device was away (max 3 tries each),
+    // after "ready" so clients treat the session as live first.
     if let Ok(frames) = state.store.offline_take(&device, 500) {
         for (qid, payload) in frames {
             let mut v: Value = serde_json::from_str(&payload).unwrap_or(Value::Null);
@@ -92,11 +98,6 @@ async fn serve(state: AppState, socket: WebSocket, device: Option<String>) -> Re
             let _ = out_tx.send(v.to_string());
         }
     }
-
-    tracing::info!(device = %device, "ws connected");
-    let _ = out_tx.send(
-        json!({"t":"ready","device":device,"account":"home","ts":now_ms()}).to_string(),
-    );
 
     let result = loop {
         tokio::select! {
@@ -125,7 +126,7 @@ async fn serve(state: AppState, socket: WebSocket, device: Option<String>) -> Re
             }
         }
     };
-    state.hub.unregister(&device);
+    state.hub.unregister(&device, &out_tx);
     tracing::info!(device = %device, "ws closed");
     result
 }

@@ -21,9 +21,14 @@ impl Hub {
         }
     }
 
-    pub fn unregister(&self, device: &str) {
+    /// Removes the session only when it is still the registered one. A client
+    /// that reconnects before the old socket notices the drop would otherwise
+    /// delete the fresh session and silently stop receiving pushes.
+    pub fn unregister(&self, device: &str, tx: &UnboundedSender<String>) {
         if let Ok(mut map) = self.inner.lock() {
-            map.remove(device);
+            if map.get(device).map(|cur| cur.same_channel(tx)) == Some(true) {
+                map.remove(device);
+            }
         }
     }
 
