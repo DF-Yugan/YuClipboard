@@ -56,6 +56,12 @@ pub struct Settings {
     pub fit_clipboard_history: bool,
     /// Let paired devices (TwinFile) browse and change this PC's files.
     pub allow_remote_browse: bool,
+    /// scrcpy.exe used by 投屏; None = the bundled path, then PATH.
+    pub scrcpy_path: Option<PathBuf>,
+    /// Mirror preset: "best" (30 Mbps, 120 fps) or "smooth" (8 Mbps, 60 fps).
+    pub mirror_quality: String,
+    /// Start 投屏 as soon as a phone connects.
+    pub mirror_auto: bool,
 }
 
 impl Default for Settings {
@@ -75,6 +81,9 @@ impl Default for Settings {
             skip_running_apps: true,
             fit_clipboard_history: false,
             allow_remote_browse: false,
+            scrcpy_path: None,
+            mirror_quality: "smooth".into(),
+            mirror_auto: false,
         }
     }
 }

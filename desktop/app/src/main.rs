@@ -122,6 +122,7 @@ fn state_json(st: &App) -> Value {
         "autostart": system::autostart_enabled(),
         "sendto": system::sendto_enabled(),
         "adb": adb.map(|p| p.display().to_string()),
+        "scrcpy": scrcpy_exe(st).map(|p| p.display().to_string()),
         "transfers": *st.transfers.lock().unwrap(),
         "pairRequests": *st.pair_requests.lock().unwrap(),
     })
@@ -327,6 +328,65 @@ fn clip_history_clear(st: St) {
     st.sync.clear_history();
 }
 
+// ---------- 投屏 (scrcpy) ----------
+
+/// The phone's wireless-debugging port. scrcpy's --tcpip connects adb first.
+const ADB_WIRELESS_PORT: u16 = 5555;
+
+fn scrcpy_exe(st: &App) -> Option<PathBuf> {
+    let custom = st.engine.with_store(|s| s.config.settings.scrcpy_path.clone());
+    if let Some(p) = custom {
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let bundled = PathBuf::from(r"E:\Program Files\scrcpy-win64-v3.3.4\scrcpy.exe");
+    if bundled.is_file() {
+        return Some(bundled);
+    }
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths)
+            .map(|d| d.join("scrcpy.exe"))
+            .find(|p| p.is_file())
+    })
+}
+
+fn start_scrcpy(exe: &PathBuf, ip: &str, quality: &str) -> std::io::Result<std::process::Child> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg(format!("--tcpip={ip}:{ADB_WIRELESS_PORT}"));
+    if quality == "best" {
+        cmd.args([
+            "--max-size=3200",
+            "--max-fps=120",
+            "--video-codec=h264",
+            "--video-bit-rate=30M",
+            "--audio-codec=flac",
+            "--audio-buffer=150",
+        ]);
+    } else {
+        // smooth: the phone stays usable and the Wi-Fi link has headroom.
+        cmd.args(["--max-size=1600", "--max-fps=60", "--video-bit-rate=8M"]);
+    }
+    cmd.spawn()
+}
+
+/// Opens scrcpy on the connected phone. Returns the address it used.
+#[tauri::command]
+fn mirror(st: St, peer: Option<String>, preset: Option<String>) -> Result<String, String> {
+    let exe = scrcpy_exe(&st).ok_or_else(|| {
+        "找不到 scrcpy。下载后放到 E:\\Program Files\\scrcpy-win64-v3.3.4，或在设置里指定 scrcpy.exe".to_string()
+    })?;
+    let peers = st.engine.connected();
+    let (_, _, ip) = match peer {
+        Some(p) => peers.into_iter().find(|(id, ..)| *id == p),
+        None => peers.into_iter().next(),
+    }
+    .ok_or_else(|| "手机还没连上".to_string())?;
+    let quality = preset.unwrap_or_else(|| st.engine.with_store(|s| s.config.settings.mirror_quality.clone()));
+    start_scrcpy(&exe, &ip, &quality).map_err(|e| format!("启动 scrcpy 失败：{e}"))?;
+    Ok(ip)
+}
+
 #[tauri::command]
 fn set_alias(app: AppHandle, st: St, id: String, alias: String) -> Result<(), String> {
     st.engine.set_alias(&id, &alias).map_err(|e| e.to_string())?;
@@ -422,6 +482,30 @@ async fn send_files(engine: &Arc<Engine>, peer: Option<String>, paths: Vec<PathB
 }
 
 /// Lets the user choose where received files go.
+#[tauri::command]
+fn pick_scrcpy(app: AppHandle, st: St) {
+    let cur = scrcpy_exe(&st);
+    let mut d = app.dialog().file().set_title("选择 scrcpy.exe");
+    if let Some(c) = &cur {
+        if let Some(dir) = c.parent() {
+            d = d.set_directory(dir);
+        }
+    }
+    let a = app.clone();
+    d.add_filter("scrcpy", &["exe"]).pick_file(move |f| {
+        let Some(path) = f.and_then(|p| p.into_path().ok()) else { return };
+        let st = a.state::<App>();
+        let r = st.engine.with_store(|s| {
+            s.config.settings.scrcpy_path = Some(path);
+            s.save()
+        });
+        match r {
+            Ok(()) => notify_ui(&a, "state", state_json(&st)),
+            Err(e) => notify_ui(&a, "toast", json!({"kind": "error", "text": e.to_string()})),
+        }
+    });
+}
+
 #[tauri::command]
 fn pick_download_dir(app: AppHandle, st: St) {
     let cur = st.engine.with_store(|s| s.download_dir());
@@ -589,6 +673,22 @@ fn on_engine_event(app: &AppHandle, ev: Event) {
     }
     if matches!(ev, Event::PeerConnected { .. } | Event::PeerDisconnected { .. } | Event::Paired { .. }) {
         update_tray(app);
+        if matches!(ev, Event::PeerConnected { .. }) {
+            // mirror_auto: open scrcpy as soon as the phone shows up.
+            let st = app.state::<App>();
+            if st.engine.with_store(|s| s.config.settings.mirror_auto) {
+                if let Some(exe) = scrcpy_exe(&st) {
+                    let quality = st.engine.with_store(|s| s.config.settings.mirror_quality.clone());
+                    if let Some((_, ip)) = st.engine.connected().into_iter().next().map(|(id, _, ip)| (id, ip)) {
+                        if let Err(e) = start_scrcpy(&exe, &ip, &quality) {
+                            log(&format!("[mirror] {e}"));
+                        } else {
+                            log(&format!("[mirror] opened {ip} ({quality})"));
+                        }
+                    }
+                }
+            }
+        }
     }
     notify_ui(app, "engine", v);
 }
@@ -876,7 +976,7 @@ fn main() {
             files::open_files, files::local_places, files::local_list, files::local_mkdir, files::local_rename,
             files::local_delete, files::local_open, files::local_reveal, files::local_paste, files::phone_fs,
             files::phone_list, files::phone_thumb, files::phone_open, files::queue_state, files::queue_add,
-            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_history_clear, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
+            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
             osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files
         ])
         .setup(move |app| {

@@ -113,6 +113,8 @@ function render() {
   }
   $("versionInfo").textContent = available ? `v${s.version} · 有新版本 v${available}` : `v${s.version}`;
   $("adbPath").textContent = s.adb ? `adb：${s.adb}` : "未找到 adb";
+  $("scrcpyPath").textContent = s.scrcpy ? `scrcpy：${s.scrcpy}` : "未找到 scrcpy";
+  document.querySelectorAll("[data-mirror-opt]").forEach((el) => el.classList.toggle("on", (s.settings.mirror_quality || "smooth") === el.dataset.mirrorOpt));
   $("ips").textContent = s.ips.join(" 或 ") || "（未检测到局域网地址）";
 
   if (s.pairRequests.length && !currentReq) showPairRequest(s.pairRequests[0]);
@@ -325,6 +327,15 @@ document.querySelectorAll("[data-setting]").forEach((el) => {
   el.onchange = () => call("set_settings", { patch: { [el.dataset.setting]: el.checked } });
 });
 
+document.querySelectorAll("[data-mirror-opt]").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll("[data-mirror-opt]").forEach((x) => x.classList.toggle("on", x === b));
+    call("set_settings", { patch: { mirror_quality: b.dataset.mirrorOpt } });
+  };
+});
+
+$("scrcpyPick").onclick = () => call("pick_scrcpy");
+
 $("peers").onclick = async (e) => {
   const send = e.target.closest("[data-send]");
   if (send) return call("pick_and_send", { peer: send.dataset.send });
@@ -514,6 +525,12 @@ $("phonePanel").addEventListener("click", async (e) => {
     $("linkInput").value = last ? last.text.trim() : "";
     $("linkSheet").hidden = false;
     setTimeout(() => $("linkInput").select());
+    return;
+  }
+  if (a === "mirror") {
+    call("mirror", { peer: phoneStatus.id })
+      .then((ip) => toast(`已在电脑上打开投屏（${ip}）`))
+      .catch((e) => toast(String(e)));
     return;
   }
   phoneCmd("media", { action: a }).catch(() => {});
