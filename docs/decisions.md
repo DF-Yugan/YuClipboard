@@ -93,3 +93,36 @@
   4. 打洞（WebRTC/QUIC + STUN/TURN）留作 v2 评估，需真实使用数据再决定。
 - 否决：TURN 兜底（需要服务器转发全部字节，与「省流量」冲突）；OSS 手动入口（用户明确不需要）。
 - 影响：M3 文件功能只依赖局域网协议；控制台配置从 4 个子域减为 3 个，部署更简单。
+
+## ADR-0015（已定）基于 SyncBoard 的 MIT fork，而非从零实现
+
+裁决：产品骨架采用 fork 自 `copylee711/syncboard` v0.4.3（MIT），保留上游历史以便后续 rebase；
+自研 M1 传输原型归档在 `lab/m1-selfbuild` 分支与 `docs/reference/protocol-v0-m1.md`。
+
+理由：
+- 上游已实现文字/图片双向剪贴板、双栏文件管理、验证码同步、通知转发、扫码配对、E2E 加密，
+  与需求重合度约 70%，且技术栈（Tauri 2 + Rust + Kotlin Compose）与本项目选型一致。
+- 从零重写需 6–8 周，且重复解决 Android 后台剪贴板、ADB 唤醒、文件队列等已被验证的问题。
+- MIT 允许修改与闭源分发，仅需保留版权与许可声明。
+
+代价与缓解：
+- 需读懂约 1.2 万行代码；改动尽量集中在 `ext/` 新模块与少量 patch，保留 `upstream` remote 定期合并。
+- 单人项目、版本年轻；发布前做真机回归，关键改动写测试。
+- 保留上游 `LICENSE` 版权行，`docs/reference/` 存档上游 README 与协议。
+
+## ADR-0016（已定）v1 手机端只做 LSPosed 档，移除 shell 守护进程
+
+裁决：手机端删除上游的 shell(uid 2000) 守护进程、adb 拉起/唤醒/恢复链路，
+改为 LSPosed 模块注入 `com.android.systemui` 提供剪贴板事件与写入，App 以前台服务承载同步引擎。
+
+理由：
+- 目标用户（作者本人）设备已 root 且常驻 LSPosed，无需兼容无 root 设备。
+- 省掉 adb 授权、每机绑定、重启唤醒、守护进程白名单等大量兼容代码与故障面。
+- 系统级读取稳定，不受 Android 10+ 后台限制与厂商杀后台影响。
+
+代价：
+- 仅服务已 root + LSPosed 用户，不面向大众；README 明示。
+- 需跟随 LSPosed API 与 SystemUI 版本适配；模块异常必须只记日志、不崩溃。
+- App 需前台服务保活（低优先级通知），与原「无通知栏」目标不同，属可接受取舍。
+
+后续：Shizuku / 免 root 适配留作 v2，不在 v1 范围。
