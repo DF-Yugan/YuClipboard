@@ -160,7 +160,7 @@
             android:exported="true" />
         <service
             android:name=".ipc.LsposedSyncService"
-            android:exported="false"
+            android:exported="true"
             android:foregroundServiceType="dataSync" />
 
         <meta-data android:name="xposedmodule" android:value="true" />

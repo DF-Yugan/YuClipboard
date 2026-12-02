@@ -30,7 +30,7 @@ class LsposedSyncService : Service() {
     private fun log(msg: String) {
         android.util.Log.i("YuClip", msg)
         runCatching {
-            val f = File(getExternalFilesDir(null) ?: filesDir, "bridge.log")
+            val f = File(filesDir, "bridge.log")
             f.appendText(SimpleDateFormat("HH:mm:ss.SSS").format(Date()) + " " + msg + "\n")
         }
     }
@@ -63,6 +63,7 @@ class LsposedSyncService : Service() {
             server = IpcServer.bind { Process.myUid() }
             server.start(e, b)
             ClipPipe.onClip { t -> b.inject(Clip.Text(t)) }
+            engineRef = e
             e.start()
             log("engine started in-app, port 53317")
         } catch (t: Throwable) {
@@ -70,10 +71,24 @@ class LsposedSyncService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_PAIR) {
+            val host = intent.getStringExtra("host")
+            val port = intent.getIntExtra("port", 53317)
+            log("pair requested host=$host port=$port")
+            val e = engineRef
+            if (host != null && e != null) {
+                runCatching { e.pairCode(host, port) }
+                    .onFailure { log("pair failed: ${it.javaClass.simpleName}: ${it.message}") }
+            } else log("pair skipped: engine=$e host=$host")
+        }
+        return START_STICKY
+    }
 
     companion object {
         private const val CH = "bridge"
+        const val ACTION_PAIR = "app.syncboard.action.PAIR"
+        @Volatile private var engineRef: Engine? = null
         @Volatile private var started = false
         fun start(ctx: Context) {
             if (started) return
