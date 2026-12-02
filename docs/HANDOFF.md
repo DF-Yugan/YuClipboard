@@ -172,4 +172,6 @@
 测试入口：`server/scripts/smoke2.py`（域名全链路）、`e2e_desktop.py`（给本机灌 cloud 设置）、`e2e_push.py`、`e2e_mail.py`、`e2e_phone.py`。
 桌面：`cargo test -p syncboard-core`（含 `tests/lan_pair.rs` 电脑↔电脑配对、`discovery.rs` 组播单测）。
 
+**收尾修复（0.5.0）**：保留期扫描改为启动即扫 + 每小时；WS 重连不再被旧连接误删（hub 用 `same_channel` 校验），离线队列在 `ready` 之后回放；手机重连退避上限 60s→8s。
+
 **已知偏离**：邮件授权码/DeepSeek key 存 SQLite 而非 `/etc`（ADR-0023）；桌面启动若从仓库目录直接运行会因沙箱拒绝写 `%APPDATA%\SyncBoard` 而退出，用安装后的 exe 或拷到临时目录运行（历史问题，非本次引入）；DeepSeek key 未配置时走正则兜底。
