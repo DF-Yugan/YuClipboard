@@ -500,6 +500,20 @@ fn on_engine_event(app: &AppHandle, ev: Event) {
     let st = app.state::<App>();
     let v = serde_json::to_value(&ev).unwrap_or(Value::Null);
     match &ev {
+        Event::PairRequest { req, name, platform, code } => {
+            log(&format!("[pair] request req={req} from {name} ({platform}) code={code}"));
+            if std::env::var_os("YUCLIP_AUTO_ACCEPT_PAIR").is_some() {
+                st.engine.answer_pair(*req, true);
+                log("[pair] auto accepted");
+            }
+        }
+        Event::PeerConnected { id, name, addr } => log(&format!("[peer] connected {name} {addr} ({id})")),
+        Event::PeerDisconnected { id } => log(&format!("[peer] disconnected {id}")),
+        Event::Paired { id, name } => log(&format!("[pair] paired {name} ({id})")),
+        Event::PairFailed { reason } => log(&format!("[pair] failed: {reason}")),
+        _ => {}
+    }
+    match &ev {
         Event::AdbPairHint { name, ip, pair_port, connect_port } => {
             eprintln!("[pair] {name} at {ip}:{pair_port} (connect {connect_port:?})");
             if let Some((current, hint)) = st.wifi_pairing.lock().unwrap().as_ref() {
@@ -817,6 +831,20 @@ fn config_dir() -> PathBuf {
     side
 }
 
+/// Appends a line to <config>/app.log so a launched-from-Explorer run can be diagnosed.
+fn log(msg: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(config_dir().join("app.log"))
+    {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "{now} {msg}");
+    }
+    eprintln!("{msg}");
+}
+
 fn main() {
     let log_path = std::env::current_exe()
         .ok()
@@ -877,6 +905,11 @@ fn main() {
                 queue: files::Queue::default(),
             });
             build_tray(app)?;
+            log(&format!("[app] engine started, port {}", app.state::<App>().engine.port()));
+            if std::env::var_os("YUCLIP_PRINT_PAIR_URI").is_some() {
+                let uri = app.state::<App>().engine.pairing_uri();
+                log(&format!("[pair] uri {uri}"));
+            }
             update_tray(app.handle());
             spawn_auto_adb(app.handle().clone());
             handle_args(app.handle(), &args, true);

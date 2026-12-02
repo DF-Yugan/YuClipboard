@@ -158,5 +158,13 @@
             android:name=".ipc.ClipProvider"
             android:authorities="app.syncboard.clip"
             android:exported="true" />
+        <service
+            android:name=".ipc.LsposedSyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="YuClipboard: LSPosed clipboard bridge (SystemUI)" />
+        <meta-data android:name="xposedminversion" android:value="93" />
     </application>
 </manifest>

@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.isNavigationBarContrastEnforced = false
         client = DaemonClient(applicationContext)
+        app.syncboard.ipc.LsposedSyncService.start(applicationContext)
         val scanAtStart = intent?.getBooleanExtra(EXTRA_SCAN, false) == true
         setContent {
             var mode by remember { mutableStateOf(AppPrefs.theme(this)) }

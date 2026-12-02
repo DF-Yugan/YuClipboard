@@ -175,6 +175,16 @@ async function showTab(name) {
     // The QR's pairing token lasts 30 minutes; replacing it abandons a scan in progress.
     // Not while a phone is mid-pairing: a new QR restarts the flow.
     qrTimer = setInterval(() => tab === "wifi" && !$("setupStatus").classList.contains("progress") && load(), 25 * 60 * 1000);
+  } else if (name === "app") {
+    $("appQr").innerHTML = "";
+    const r = await call("pairing_qr");
+    $("appQr").innerHTML = r.svg;
+    setStatus("", "等待手机 App 扫码…");
+    qrTimer = setInterval(() => tab === "app" && load(), 10 * 60 * 1000);
+    const load = async () => {
+      const q = await call("pairing_qr");
+      $("appQr").innerHTML = q.svg;
+    };
   } else if (name === "usb") {
     await call("setup_usb");
   } else if (name === "install") {

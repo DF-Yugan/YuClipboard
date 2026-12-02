@@ -63,6 +63,8 @@ android {
 }
 
 dependencies {
+    // Xposed API is provided by LSPosed at runtime; compile against it only.
+    compileOnly("de.robv.android.xposed:api:82")
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

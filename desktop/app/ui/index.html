@@ -155,10 +155,24 @@
         </ol>
         <p class="fine alt">
           <button class="link" data-go="install">‹ 上一步</button>
+          <button class="link" data-go="app">用手机 App 直接配对 ›</button>
           <button class="link" data-go="usb">改用数据线</button>
           <button class="link" data-go="hotspot">扫码后没反应？用电脑热点</button>
         </p>
         <p class="fine">无法扫码时，在手机 App 的「添加电脑」里输入 <b id="ips"></b></p>
+      </div>
+
+      <div class="tab" data-pane="app" hidden>
+        <div class="qr" id="appQr"></div>
+        <ol class="steps">
+          <li>打开手机上的 <b>SyncBoard</b> →「添加电脑」→「扫码配对」</li>
+          <li>扫描上方二维码（不需要无线调试，也不需要 adb）</li>
+          <li>电脑弹配对请求时确认即可</li>
+        </ol>
+        <p class="fine alt">
+          <button class="link" data-go="wifi">‹ 返回无线调试扫码</button>
+        </p>
+        <p class="fine">扫不了码时，在手机 App 里手动输入 <b>192.168.0.121:53317</b></p>
       </div>
 
       <div class="tab" data-pane="hotspot" hidden>
