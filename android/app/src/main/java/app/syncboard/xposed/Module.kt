@@ -58,6 +58,7 @@ class Module : IXposedHookLoadPackage {
             }
         }
         XposedBridge.log("[YuClip] clipboard listener registered")
+        runCatching { DeviceOpsModule.register(ctx) }
         try {
             SystemUiEngine.start(ctx)
         } catch (t: Throwable) {

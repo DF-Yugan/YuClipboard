@@ -683,6 +683,8 @@ private fun SettingsScreen(
     val activity = ctx as? MainActivity
     val s = (conn as? DaemonClient.Conn.Running)?.status?.optJSONObject("settings")
     fun set(key: String, v: Boolean) = client.send(JSONObject().put("cmd", "settings").put("settings", JSONObject().put(key, v)))
+    fun setInt(key: String, v: Int) = client.send(JSONObject().put("cmd", "settings").put("settings", JSONObject().put(key, v)))
+    var editCache by remember { mutableStateOf(false) }
     var hideRecents by remember { mutableStateOf(AppPrefs.hideFromRecents(ctx)) }
     var autoRecover by remember { mutableStateOf(AppPrefs.autoRecover(ctx)) }
     var autoDisableDev by remember { mutableStateOf(AppPrefs.autoDisableDev(ctx)) }
@@ -707,6 +709,26 @@ private fun SettingsScreen(
                 ToggleRow("文本", s.optBoolean("syncText")) { set("syncText", it) }
                 Divider()
                 ToggleRow("图片", s.optBoolean("syncImages")) { set("syncImages", it) }
+                Divider()
+                val days = s.optInt("imageRetainDays", 3)
+                val cacheMb = s.optInt("imageCacheMb", 300)
+                val cache = (conn as? DaemonClient.Conn.Running)?.status?.optJSONObject("imageCache")
+                ActionRow(
+                    "图片保留",
+                    if (days <= 0) "永久保留（占空间时可在下面清理）" else "$days 天后自动删除",
+                ) {
+                    setInt("imageRetainDays", when (days) { 1 -> 3; 3 -> 7; 7 -> 30; 30 -> 0; else -> 1 })
+                }
+                Divider()
+                ActionRow(
+                    "图片缓存上限",
+                    buildString {
+                        append(if (cacheMb <= 0) "不限制" else "$cacheMb MB")
+                        if (cache != null) append(" · 已存 ${cache.optInt("count")} 张，${"%.2f".format(cache.optLong("bytes") / 1048576.0)} MB")
+                    },
+                ) { editCache = true }
+                Divider()
+                ActionRow("立即清理图片缓存", "删掉从电脑收到的图片；不影响剪贴板和文件") { client.cmd("clearImages") }
                 Divider()
                 ToggleRow("截屏后自动复制", s.optBoolean("copyScreenshots"),
                     "新截图会放进手机和电脑剪贴板，可直接粘贴") { set("copyScreenshots", it) }
@@ -823,6 +845,37 @@ private fun SettingsScreen(
             pickFolders = false
             client.send(JSONObject().put("cmd", "settings").put("settings", JSONObject().put("copyFolders", org.json.JSONArray(picked))))
         }
+    }
+
+    if (editCache && s != null) {
+        var text by remember { mutableStateOf(s.optInt("imageCacheMb", 300).toString()) }
+        val p = LocalPalette.current
+        AlertDialog(
+            onDismissRequest = { editCache = false },
+            title = { Text("图片缓存上限") },
+            text = {
+                Column {
+                    Text("从电脑收到的图片会存在手机里，方便重新粘贴。超过上限时先删最旧的；0 表示不限制。", color = p.muted, fontSize = 13.sp)
+                    OutlinedTextField(
+                        value = text,
+                        onValueChange = { v -> text = v.filter(Char::isDigit).take(5) },
+                        singleLine = true,
+                        label = { Text("MB（50–1000）") },
+                        modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = p.ink, unfocusedBorderColor = p.line, cursorColor = p.ink),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    val v = text.toIntOrNull() ?: s.optInt("imageCacheMb", 300)
+                    setInt("imageCacheMb", v.coerceIn(0, 1000))
+                    editCache = false
+                }) { Text("保存", color = p.ink) }
+            },
+            dismissButton = { TextButton({ editCache = false }) { Text("取消", color = p.muted) } },
+            containerColor = p.surface,
+        )
     }
 
     if (confirmStop) {

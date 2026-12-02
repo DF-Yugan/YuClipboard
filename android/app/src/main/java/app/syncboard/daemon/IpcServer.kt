@@ -161,6 +161,10 @@ class IpcServer private constructor(
             "pairCode" -> engine.pairCode(req.getString("host"), req.optInt("port", Config.PORT))
             "unpair" -> engine.unpair(req.getString("id"))
             "settings" -> engine.updateSettings(req.getJSONObject("settings"))
+            "clearImages" -> {
+                engine.clearImageCache()
+                writePlain(out, engine.status())
+            }
             "reconnect" -> engine.reconnect()
             "revokeClient" -> engine.revoke(req.getString("pkg"))
             "wakeInfo" -> writePlain(out, engine.wakeInfo())

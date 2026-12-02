@@ -47,6 +47,7 @@ class Engine(
     private val bridge: ClipboardBridge,
     private val downloadDir: File,
     private val emit: (JSONObject) -> Unit,
+    private val images: ImageStore? = null,
 ) {
     private val io = Executors.newCachedThreadPool()
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -228,6 +229,7 @@ class Engine(
         applyMediaSettings()
         applySmsSetting()
         applyNotifSetting()
+        images?.cleanup()
         timer.scheduleWithFixedDelay({ runCatching { ensureListener() } }, 60, 60, TimeUnit.SECONDS)
         timer.scheduleWithFixedDelay({
             sessions.values.forEach { s -> io.execute { runCatching { s.writer.write(Message.of("t" to "ping")) } } }
@@ -248,6 +250,7 @@ class Engine(
         }
         return JSONObject().put("event", "status").put("deviceId", config.deviceId).put("name", config.name)
             .put("pcs", pcs).put("settings", config.settings.toJson()).put("clients", clients())
+            .put("imageCache", imageCacheJson())
     }
 
     private fun pushStatus() = emit(status())
@@ -261,14 +264,26 @@ class Engine(
             .put("pcs", JSONArray(config.pcs.map { it.toJson() }))
     }
 
-    fun updateSettings(o: JSONObject) {
-        val before = config.settings.hideAccessToast
+    private fun imageCacheJson(): JSONObject? {
+        val store = images ?: return null
+        // Listing a directory is cheap; only do it when the app asks for the status, and only
+        // while the app is open (status goes through the IPC socket).
+        return runCatching {
+            JSONObject().put("count", store.count()).put("bytes", store.totalBytes())
+        }.getOrNull()
+    }
+
+    /** Deletes every stored image; the app shows "立即清理" in 设置. */
+    fun clearImageCache(): Long = images?.clearAll() ?: 0L
+
+    fun updateSettings(o: JSONObject) {        val before = config.settings.hideAccessToast
         val smsBefore = config.settings.syncSmsCodes to config.settings.syncSms
         val notifBefore = config.settings.syncNotifications
         config.settings.update(o)
         config.save()
         if (before != config.settings.hideAccessToast) applyToastSetting()
         applyMediaSettings()
+        images?.cleanup()
         if (smsBefore != (config.settings.syncSmsCodes to config.settings.syncSms)) applySmsSetting()
         if (notifBefore != config.settings.syncNotifications) applyNotifSetting()
         pushStatus()
@@ -400,7 +415,12 @@ class Engine(
         lastHash = clip.hash
         when (clip) {
             is Clip.Text -> bridge.setText(clip.text)
-            is Clip.Image -> bridge.setImage(clip.png) // memory provider: no gallery copy, no storage growth
+            is Clip.Image -> {
+                // Keep it on disk too: the clipboard alone dies with the process, and the
+                // image may be needed again after the app is closed.
+                runCatching { images?.put(clip.png, clip.hash) }
+                bridge.setImage(clip.png) // memory provider: no gallery copy, no storage growth
+            }
         }
     }
 
@@ -794,7 +814,13 @@ class Engine(
             fsPool.execute {
                 val reply = try {
                     if (DeviceOps.handles(m.str("op"))) {
-                        Message(DeviceOps.run(m.header, ShellContext.init()).put("t", "fs.res").put("rid", rid))
+                        val ctx = ShellContext.init()
+                        // Status, media keys, lock and links are done inside SystemUI by the
+                        // LSPosed module (the app is not allowed to); ring stays here because
+                        // a TONE on the alarm stream works from any app.
+                        val res = if (m.str("op") == "ring") DeviceOps.run(m.header, ctx)
+                        else runCatching { DeviceClient.run(ctx, m.header) }.getOrElse { DeviceOps.run(m.header, ctx) }
+                        Message(res.put("t", "fs.res").put("rid", rid))
                     } else {
                         FileOps.run(m.header).let { r -> Message(r.header.put("t", "fs.res").put("rid", rid), r.body) }
                     }

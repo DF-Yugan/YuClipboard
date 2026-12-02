@@ -58,7 +58,8 @@ object Main {
         stateDir.setExecutable(false, false); stateDir.setExecutable(true, true)
         val config = Config.load(File(stateDir, "config.json"))
         val bridge = ClipboardBridge(ctx)
-        val engine = Engine(config, bridge, downloadDir) { ipc.broadcast(it) }
+        val engine = Engine(config, bridge, downloadDir, { ipc.broadcast(it) },
+            ImageStore(File(stateDir, "clip")) { config.settings })
         ipc.start(engine, bridge)
         engine.start()
         pairUri?.let { engine.pairQr(it, viaAdb = true) }

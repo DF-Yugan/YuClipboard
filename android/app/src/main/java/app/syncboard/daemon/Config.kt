@@ -65,6 +65,10 @@ class Settings(
      * service has to be restarted.
      */
     var autoDisableDevOptions: Boolean = true,
+    /** Days to keep images received from a PC on disk; 0 = keep forever. */
+    var imageRetainDays: Int = 3,
+    /** Upper bound for those images, in MB (oldest go first). 0 = no limit. */
+    var imageCacheMb: Int = 300,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("syncText", syncText).put("syncImages", syncImages)
@@ -72,6 +76,7 @@ class Settings(
         .put("hideAccessToast", hideAccessToast).put("copyScreenshots", copyScreenshots)
         .put("autoDisableDevOptions", autoDisableDevOptions)
         .put("syncSmsCodes", syncSmsCodes).put("syncSms", syncSms).put("syncNotifications", syncNotifications).put("copyCameraPhotos", copyCameraPhotos).put("copyFolders", JSONArray(copyFolders))
+        .put("imageRetainDays", imageRetainDays).put("imageCacheMb", imageCacheMb)
 
     fun update(o: JSONObject) {
         if (o.has("syncText")) syncText = o.getBoolean("syncText")
@@ -86,6 +91,8 @@ class Settings(
         if (o.has("syncNotifications")) syncNotifications = o.getBoolean("syncNotifications")
         if (o.has("copyCameraPhotos")) copyCameraPhotos = o.getBoolean("copyCameraPhotos")
         o.optJSONArray("copyFolders")?.let { a -> copyFolders = List(a.length()) { a.getString(it) }.distinct() }
+        if (o.has("imageRetainDays")) imageRetainDays = o.getInt("imageRetainDays").coerceIn(0, 365)
+        if (o.has("imageCacheMb")) imageCacheMb = o.getInt("imageCacheMb").coerceIn(0, 10_000)
     }
 }
 

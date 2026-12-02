@@ -16,6 +16,7 @@ import app.syncboard.daemon.Clip
 import app.syncboard.daemon.ClipboardBridge
 import app.syncboard.daemon.Config
 import app.syncboard.daemon.Engine
+import app.syncboard.daemon.ImageStore
 import app.syncboard.daemon.IpcServer
 import java.io.File
 import java.text.SimpleDateFormat
@@ -144,7 +145,8 @@ class LsposedSyncService : Service() {
             val cfg = Config.load(File(filesDir, "engine.json"))
             val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SyncBoard").apply { mkdirs() }
             var server: IpcServer? = null
-            val e = Engine(cfg, b, dl) { ev -> runCatching { server?.broadcast(ev) } }
+            val e = Engine(cfg, b, dl, { ev -> runCatching { server?.broadcast(ev) } },
+                ImageStore(File(filesDir, "clip")) { cfg.settings })
             val token = java.util.UUID.randomUUID().toString()
             localToken = token
             server = IpcServer.bind({ Process.myUid() }) { localToken }
