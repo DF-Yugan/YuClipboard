@@ -20,6 +20,7 @@ use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent, Wry};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const MAIN: &str = "main";
 /// Once per run: tell the user where the window went after the first close.
@@ -46,6 +47,8 @@ struct App {
     wifi_pairing: Mutex<Option<(String, Arc<Mutex<Option<adb::PairHint>>>)>>,
     /// The file manager's transfers.
     queue: files::Queue,
+    /// The registered global shortcut that shows/hides the panel.
+    hotkey: Mutex<Option<Shortcut>>,
 }
 
 type St<'a> = tauri::State<'a, App>;
@@ -91,6 +94,93 @@ fn notify_ui(app: &AppHandle, name: &str, payload: Value) {
     if !app.webview_windows().is_empty() {
         let _ = app.emit(name, payload);
     }
+}
+
+/// Shows the panel when it is hidden or in the background, hides it when it already has
+/// focus. Bound to the global shortcut (default Alt+C) and to the tray's "显示/隐藏".
+fn toggle_window(app: &AppHandle) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if HOTKEY_SHOWN.load(Relaxed) {
+        if let Some(w) = app.get_webview_window(MAIN) {
+            let _ = w.hide();
+        }
+        HOTKEY_SHOWN.store(false, Relaxed);
+        log("[hotkey] hidden");
+    } else {
+        show_window(app);
+        HOTKEY_SHOWN.store(true, Relaxed);
+        log("[hotkey] shown");
+    }
+}
+
+/// Whether the panel is up because of the global shortcut (the next press hides it).
+static HOTKEY_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// "Alt+C" / "Ctrl+Shift+KeyK" → a shortcut the global-hotkey crate understands.
+fn hotkey_shortcut(spec: &str) -> Option<Shortcut> {
+    use std::str::FromStr;
+    let parts: Vec<String> = spec
+        .split('+')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| match p.to_ascii_lowercase().as_str() {
+            "alt" => "Alt".to_string(),
+            "ctrl" | "control" => "Control".to_string(),
+            "shift" => "Shift".to_string(),
+            "win" | "meta" | "super" => "Super".to_string(),
+            _ if p.chars().count() == 1 && p.chars().next().unwrap().is_ascii_alphabetic() => {
+                format!("Key{}", p.to_ascii_uppercase())
+            }
+            _ if p.chars().count() == 1 && p.chars().next().unwrap().is_ascii_digit() => format!("Digit{p}"),
+            _ => p.to_string(),
+        })
+        .collect();
+    if parts.is_empty() {
+        return None;
+    }
+    Shortcut::from_str(&parts.join("+")).ok()
+}
+
+fn register_hotkey(app: &AppHandle, st: &App) -> Result<(), String> {
+    let gs = app.global_shortcut();
+    if let Some(old) = st.hotkey.lock().unwrap().take() {
+        let _ = gs.unregister(old);
+    }
+    let spec = st.engine.with_store(|s| s.config.settings.hotkey.clone());
+    let spec = spec.trim().to_string();
+    if spec.is_empty() {
+        return Ok(());
+    }
+    let sc = hotkey_shortcut(&spec).ok_or_else(|| format!("无法识别快捷键：{spec}"))?;
+    gs.register(sc).map_err(|e| format!("{spec} 注册失败（可能已被其他程序占用）：{e}"))?;
+    *st.hotkey.lock().unwrap() = Some(sc);
+    Ok(())
+}
+
+#[tauri::command]
+fn set_hotkey(app: AppHandle, st: St, hotkey: String) -> Result<(), String> {
+    let hotkey = hotkey.trim().to_string();
+    if hotkey.is_empty() {
+        return Err("快捷键不能为空".into());
+    }
+    if hotkey_shortcut(&hotkey).is_none() {
+        return Err(format!("无法识别快捷键：{hotkey}"));
+    }
+    let prev = st.engine.with_store(|s| s.config.settings.hotkey.clone());
+    st.engine
+        .with_store(|s| {
+            s.config.settings.hotkey = hotkey.clone();
+            let _ = s.save();
+        });
+    if let Err(e) = register_hotkey(&app, &st) {
+        st.engine.with_store(|s| {
+            s.config.settings.hotkey = prev;
+            let _ = s.save();
+        });
+        let _ = register_hotkey(&app, &st);
+        return Err(e);
+    }
+    Ok(())
 }
 
 // ---------- commands ----------
@@ -970,6 +1060,15 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| handle_args(app, &argv, false)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        toggle_window(app);
+                    }
+                })
+                .build(),
+        )
         .invoke_handler(tauri::generate_handler![
             get_state, pairing_qr, answer_pair, unpair, send_paths, pick_and_send, set_settings,
             set_paused, set_autostart, set_sendto, open_downloads, adb_start, setup_cancel, setup_usb,
@@ -978,7 +1077,7 @@ fn main() {
             files::local_delete, files::local_open, files::local_reveal, files::local_paste, files::phone_fs,
             files::phone_list, files::phone_thumb, files::phone_open, files::queue_state, files::queue_add,
             files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
-            osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files
+            osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1004,8 +1103,12 @@ fn main() {
                 hotspot_ours: AtomicBool::new(false),
                 wifi_pairing: Mutex::new(None),
                 queue: files::Queue::default(),
+                hotkey: Mutex::new(None),
             });
             build_tray(app)?;
+            if let Err(e) = register_hotkey(app.handle(), &app.state::<App>()) {
+                log(&format!("[hotkey] {e}"));
+            }
             log(&format!("[app] engine started, port {}", app.state::<App>().engine.port()));
             if std::env::var_os("YUCLIP_PRINT_PAIR_URI").is_some() {
                 let uri = app.state::<App>().engine.pairing_uri();
@@ -1028,6 +1131,7 @@ fn main() {
             if let Some(w) = app.get_webview_window(MAIN) {
                 let _ = w.hide();
             }
+            HOTKEY_SHOWN.store(false, Ordering::Relaxed);
             if !HINT_SHOWN.swap(true, Ordering::Relaxed) {
                 std::thread::spawn(|| {
                     let _ = notify::try_show(

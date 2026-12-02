@@ -114,6 +114,9 @@ function render() {
   $("versionInfo").textContent = available ? `v${s.version} · 有新版本 v${available}` : `v${s.version}`;
   $("adbPath").textContent = s.adb ? `adb：${s.adb}` : "未找到 adb";
   $("scrcpyPath").textContent = s.scrcpy ? `scrcpy：${s.scrcpy}` : "未找到 scrcpy";
+  $("hotkeyHint").textContent = s.settings.hotkey
+    ? `当前 ${s.settings.hotkey} · 按一次显示，再按一次收进托盘`
+    : "未设置 · 按一次显示，再按一次收进托盘";
   document.querySelectorAll("[data-mirror-opt]").forEach((el) => el.classList.toggle("on", (s.settings.mirror_quality || "smooth") === el.dataset.mirrorOpt));
   $("ips").textContent = s.ips.join(" 或 ") || "（未检测到局域网地址）";
 
@@ -595,8 +598,7 @@ async function openApps() {
 }
 $("appsBtn").onclick = () => {
   openApps();
-};
-$("appsList").onchange = (e) => {
+};$("appsList").onchange = (e) => {
   const pkg = e.target.dataset.pkg;
   if (pkg) call("set_app_muted", { pkg, muted: !e.target.checked });
 };
@@ -631,6 +633,64 @@ $("aliasSheet").onclick = (e) => {
 $("historyClear").onclick = async () => {
   await call("clip_history_clear");
   refreshHistory();
+};
+
+// Global shortcut: recapture when the dialog is open, save through set_hotkey.
+function comboFromEvent(e) {
+  const mods = [];
+  if (e.ctrlKey) mods.push("Ctrl");
+  if (e.altKey) mods.push("Alt");
+  if (e.shiftKey) mods.push("Shift");
+  if (e.metaKey) mods.push("Win");
+  const c = e.code || "";
+  let key = "";
+  if (/^Key[A-Z]$/.test(c)) key = c.slice(3);
+  else if (/^Digit\d$/.test(c)) key = c.slice(5);
+  else if (/^F\d{1,2}$/.test(c)) key = c;
+  else if (c === "Space") key = "Space";
+  if (!key || !mods.length) return "";
+  return mods.concat(key).join("+");
+}
+$("hotkeyBtn").onclick = () => {
+  $("hotkeyInput").value = (state && state.settings.hotkey) || "";
+  $("hotkeySheet").hidden = false;
+};
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if ($("hotkeySheet").hidden) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      $("hotkeySheet").hidden = true;
+      return;
+    }
+    if (e.key === "Backspace" || e.key === "Delete") {
+      $("hotkeyInput").value = "";
+      return;
+    }
+    e.stopImmediatePropagation();
+    const combo = comboFromEvent(e);
+    if (combo) $("hotkeyInput").value = combo;
+  },
+  true
+);
+$("hotkeyForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const v = $("hotkeyInput").value.trim();
+  try {
+    await call("set_hotkey", { hotkey: v });
+    $("hotkeySheet").hidden = true;
+    toast(v ? `快捷键已改为 ${v}` : "已关闭快捷键");
+  } catch (err) {
+    toast(String(err));
+  }
+};
+$("hotkeyCancel").onclick = () => {
+  $("hotkeySheet").hidden = true;
+};
+$("hotkeySheet").onclick = (e) => {
+  if (e.target.id === "hotkeySheet") $("hotkeySheet").hidden = true;
 };
 
 // Only while this window exists (it is destroyed in light mode): no background polling.

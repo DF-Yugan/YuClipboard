@@ -62,6 +62,8 @@ pub struct Settings {
     pub mirror_quality: String,
     /// Start 投屏 as soon as a phone connects.
     pub mirror_auto: bool,
+    /// Global shortcut that shows/hides the panel, e.g. "Alt+C".
+    pub hotkey: String,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             scrcpy_path: None,
             mirror_quality: "smooth".into(),
             mirror_auto: false,
+            hotkey: "Alt+C".into(),
         }
     }
 }
