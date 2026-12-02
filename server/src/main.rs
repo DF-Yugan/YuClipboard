@@ -73,15 +73,20 @@ async fn run() -> anyhow::Result<()> {
     {
         let store = state.store.clone();
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(3600));
-            tick.tick().await; // the first tick fires immediately; skip it
-            loop {
-                tick.tick().await;
+            let sweep = |store: &std::sync::Arc<store::Store>| {
                 match store.prune_notifications() {
                     Ok(0) => {}
                     Ok(n) => tracing::info!(removed = n, "retention sweep"),
                     Err(e) => tracing::warn!(error = %e, "retention sweep failed"),
                 }
+            };
+            // Sweep once at startup so a shorter retention takes effect promptly.
+            sweep(&store);
+            let mut tick = tokio::time::interval(Duration::from_secs(3600));
+            tick.tick().await; // the first tick fires immediately; skip it
+            loop {
+                tick.tick().await;
+                sweep(&store);
             }
         });
     }

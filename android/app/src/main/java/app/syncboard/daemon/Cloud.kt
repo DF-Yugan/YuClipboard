@@ -155,7 +155,7 @@ object Cloud {
     // ---------- relay WebSocket ----------
 
     /**
-     * Runs the relay socket until [stop] is set, reconnecting 2s → 60s. [onPush] is called
+     * Runs the relay socket until [stop] is set, reconnecting 2s → 8s (a fresh network should be picked up within seconds). [onPush] is called
      * on this thread for server pushes; [onState] reports connection changes.
      */
     fun runSocket(settingsProvider: () -> Settings?, stop: () -> Boolean, onPush: (JSONObject) -> Unit, onState: (Boolean, String?) -> Unit) {
@@ -179,7 +179,7 @@ object Cloud {
                 }
             }
             val wait = backoff
-            backoff = (backoff * 2).coerceAtMost(60_000)
+            backoff = (backoff * 2).coerceAtMost(8_000)
             var slept = 0L
             while (!stop() && slept < wait) {
                 Thread.sleep(200)
