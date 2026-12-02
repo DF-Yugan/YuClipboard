@@ -156,3 +156,20 @@
 - 用户中文沟通，要求**直接动手、少问**，但对「产品取舍」要问清楚（尤其涉及联网/隐私/范围）
 - 用户明确反对：C 盘存放产物、无必要的云中转、通知写剪贴板、adb 守护进程方案
 - 交付前先自测（构建 + 至少一条端到端），不要只说“应该可以”
+
+## 10. 云端中继落地状态（2026-12-02，P1–P4 已完成，P5 收尾中）
+
+代码在 `server/`（Rust/axum，独立 crate，不在 desktop workspace 里），部署见 `E:\Aliyun\PROJECT-HANDOFF.md` 第 0.5 节。
+
+| 阶段 | 状态 | 关键点 |
+| --- | --- | --- |
+| P1 | ✅ 已部署 | 127.0.0.1:8094 + systemd + nginx 三子域 + 证书；`/healthz`、状态页（6 位轮换码）、`/v1/enroll`、Ed25519 签名 + nonce 防重放 |
+| P2 | ✅ 已跑通 | 通知 → 摘要 → 落库 → WSS 推电脑；`verification` 才写剪贴板；历史/留存/手动清理；离线队列 500 条/7 天 + ack；`clip.image` → `text_only` |
+| P3 | ✅ 已跑通 | IMAP IDLE 收 QQ 邮箱（授权码由客户端 `/v1/mail/test` 写入 SQLite）；重启后按 `mail_seen` 补推；首个基线把历史未读标已读、不推 |
+| P4 | ✅ 桌面已实现 | 组播 224.0.0.171:53319 按需发现 + TCP hello 探测 + 手动 /24 扫描；电脑↔电脑 6 位码配对（`pair_code_full` + `adopt_peer`）；安卓沿用 53317 广播探测 |
+| P5 | ⏳ 进行中 | 安装包、文档、真机验收回执 |
+
+测试入口：`server/scripts/smoke2.py`（域名全链路）、`e2e_desktop.py`（给本机灌 cloud 设置）、`e2e_push.py`、`e2e_mail.py`、`e2e_phone.py`。
+桌面：`cargo test -p syncboard-core`（含 `tests/lan_pair.rs` 电脑↔电脑配对、`discovery.rs` 组播单测）。
+
+**已知偏离**：邮件授权码/DeepSeek key 存 SQLite 而非 `/etc`（ADR-0023）；桌面启动若从仓库目录直接运行会因沙箱拒绝写 `%APPDATA%\SyncBoard` 而退出，用安装后的 exe 或拷到临时目录运行（历史问题，非本次引入）；DeepSeek key 未配置时走正则兜底。
