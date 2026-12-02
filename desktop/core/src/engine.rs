@@ -530,6 +530,26 @@ impl Engine {
         Ok(())
     }
 
+    /// Records a peer this PC paired with as the initiator (PC↔PC pairing).
+    pub fn adopt_peer(&self, id: &str, name: &str, platform: &str, psk: [u8; 32], addr: &str) -> Result<()> {
+        {
+            let mut s = self.store.lock().unwrap();
+            s.upsert_peer(Peer {
+                id: id.to_string(),
+                name: name.to_string(),
+                platform: platform.to_string(),
+                psk: B64.encode(psk),
+                last_addr: Some(addr.to_string()),
+                alias: None,
+                app: None,
+            });
+            s.save()?;
+        }
+        self.key_mismatch.lock().unwrap().remove(id);
+        self.emit(Event::Paired { id: id.to_string(), name: name.to_string() });
+        Ok(())
+    }
+
     async fn handle_pair(self: &Arc<Self>, mut stream: TcpStream, req: Value) -> Result<()> {
         let field = |k: &str| req.get(k).and_then(Value::as_str).map(str::to_owned);
         let peer_id = field("id").ok_or_else(|| anyhow!("missing id"))?;

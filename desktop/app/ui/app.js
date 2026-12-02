@@ -151,6 +151,67 @@ async function refresh() {
   render();
 }
 
+// ---------- LAN devices (P4) ----------
+
+function lanRow(d) {
+  const li = document.createElement("li");
+  const who = document.createElement("span");
+  who.className = "who";
+  const label = d.name || d.id;
+  who.innerHTML = `${esc(label)} <span class="sub">${esc(d.platform || "")}${d.addr ? " · " + esc(d.addr) : ""}</span>`;
+  const btn = document.createElement("button");
+  btn.className = "btn small";
+  btn.textContent = "配对";
+  btn.onclick = async () => {
+    if (!d.addr) {
+      toast("这个设备没有可用地址，请手动扫描一次");
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "配对中…";
+    try {
+      const r = await invoke("lan_pair", { addr: d.addr });
+      toast(`已与 ${r.name} 配对`);
+      refresh();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "配对";
+    }
+  };
+  li.append(who, btn);
+  return li;
+}
+
+function renderLan(list) {
+  const box = $("lanList");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!list || !list.length) {
+    const li = document.createElement("li");
+    li.className = "fine";
+    li.textContent = DISCOVERING_TEXT;
+    box.append(li);
+    return;
+  }
+  list.forEach((d) => box.append(lanRow(d)));
+}
+
+const DISCOVERING_TEXT = "正在搜索局域网设备…";
+
+window.addEventListener("DOMContentLoaded", () => {
+  listen("lan", (e) => tab === "app" && renderLan(e.payload.devices)).catch(() => {});
+  listen("lanScan", (e) => {
+    const items = (e.payload.hosts || []).map((h) => ({ addr: h, name: "未知设备", platform: "windows" }));
+    renderLan(items);
+    if (!items.length) toast("本网段没有发现设备");
+  }).catch(() => {});
+  listen("lanCode", (e) => toast(`配对码 ${e.payload.code} · 请在对方电脑上点允许`)).catch(() => {});
+  const scan = $("lanScan");
+  if (scan) scan.onclick = () => { toast("正在扫描本网段…"); invoke("lan_scan").catch((e) => toast(String(e))); };
+});
+
 // ---------- adding a phone ----------
 
 let tab = "install";
@@ -164,6 +225,9 @@ function setStatus(stage, text) {
 
 async function showTab(name) {
   tab = name;
+  // On-demand LAN discovery: only the add-device panel searches for devices.
+  invoke("lan_discover", { enable: name === "app" }).catch(() => {});
+  if (name !== "app") $("lanList") && ($("lanList").innerHTML = "");
   document.querySelectorAll(".stepper li").forEach((li) => li.classList.toggle("on", li.dataset.step === (name === "install" ? "2" : "1")));
   document.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== name));
   clearInterval(qrTimer);

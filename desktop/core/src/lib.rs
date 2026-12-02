@@ -1,5 +1,6 @@
 pub mod client;
 pub mod cloud;
+pub mod discovery;
 #[cfg(windows)]
 pub mod clipboard;
 pub mod crypto;

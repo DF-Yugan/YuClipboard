@@ -343,6 +343,9 @@ object Cloud {
         runCatching {
             ProcessBuilder(
                 "am", "broadcast", "-a", "app.syncboard.CLOUD_NOTIFY",
+                // The package flag is what wakes the receiver under MIUI; without it
+                // the broadcast completes but nothing is shown.
+                "-p", "app.syncboard",
                 "--es", "title", title.take(60),
                 "--es", "text", text.take(400),
             ).redirectErrorStream(true).start().inputStream.close()

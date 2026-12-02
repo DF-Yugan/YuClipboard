@@ -70,12 +70,33 @@ pub async fn pair_qr_as(addr: &str, me: &Identity, token: &[u8], app: Option<&st
 
 /// Code pairing; `on_code` is called with the 6-digit code to show.
 pub async fn pair_code(addr: &str, me: &Identity, on_code: impl FnOnce(&str)) -> Result<(String, [u8; 32])> {
+    pair_code_as(addr, me, "android", on_code).await
+}
+
+/// Code pairing, claiming another platform (a PC pairing with a PC sends "windows").
+pub async fn pair_code_as(
+    addr: &str,
+    me: &Identity,
+    platform: &str,
+    on_code: impl FnOnce(&str),
+) -> Result<(String, [u8; 32])> {
+    let (id, _name, _platform, psk) = pair_code_full(addr, me, platform, on_code).await?;
+    Ok((id, psk))
+}
+
+/// Code pairing that also reports who was paired (`id`, `name`, `platform`, psk).
+pub async fn pair_code_full(
+    addr: &str,
+    me: &Identity,
+    platform: &str,
+    on_code: impl FnOnce(&str),
+) -> Result<(String, String, String, [u8; 32])> {
     let mut s = TcpStream::connect(addr).await?;
     let ecdh = Ecdh::new();
     let nonce_c = crypto::random_bytes::<32>();
     write_plain(
         &mut s,
-        &json!({"t":"pair","v":1,"mode":"code","id":me.id,"name":me.name,"platform":"android",
+        &json!({"t":"pair","v":1,"mode":"code","id":me.id,"name":me.name,"platform":platform,
                 "pub":B64.encode(ecdh.public),"nonce":B64.encode(nonce_c)}),
     )
     .await?;
@@ -90,7 +111,9 @@ pub async fn pair_code(addr: &str, me: &Identity, on_code: impl FnOnce(&str)) ->
         bail!("pairing rejected");
     }
     let server_id = resp["id"].as_str().unwrap_or_default().to_string();
-    Ok((server_id, crypto::derive_psk(&shared, None, &th)))
+    let server_name = resp["name"].as_str().unwrap_or("设备").to_string();
+    let server_platform = resp["platform"].as_str().unwrap_or("windows").to_string();
+    Ok((server_id, server_name, server_platform, crypto::derive_psk(&shared, None, &th)))
 }
 
 pub async fn connect_session(

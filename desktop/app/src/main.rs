@@ -4,6 +4,7 @@ mod adb;
 mod cloud_host;
 mod files;
 mod hotspot;
+mod lan_host;
 mod notify;
 mod osfiles;
 mod pcfs_host;
@@ -1082,6 +1083,10 @@ fn main() {
             cloud_host::cloud_status, cloud_host::cloud_enroll, cloud_host::cloud_set_enabled,
             cloud_host::cloud_update_prefs, cloud_host::cloud_server_settings, cloud_host::cloud_server_devices,
             cloud_host::cloud_history, cloud_host::cloud_history_clear, cloud_host::cloud_mail_test,
+            lan_host::lan_discover,
+            lan_host::lan_state,
+            lan_host::lan_scan,
+            lan_host::lan_pair,
             cloud_host::cloud_unbind
         ])
         .setup(move |app| {

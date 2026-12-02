@@ -229,3 +229,12 @@ footer { color: var(--muted); font-size: 12px; margin: 22px 2px 0; }
 .row-btns { display: flex; gap: 6px; flex-shrink: 0; }
 .apps-list { max-height: 50vh; overflow-y: auto; margin: 4px -4px 16px; }
 .apps-list .row { padding: 10px 4px; }
+
+/* LAN discovery inside the 添加设备 panel */
+.lan { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
+.lan-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.lan-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.lan-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.lan-list li .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lan-list li .sub { color: var(--muted); font-size: 11px; }
+.lan-list button { flex: none; }
