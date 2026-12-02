@@ -74,6 +74,9 @@ class Module : IXposedHookLoadPackage {
 
     /** One long-lived abstract-namespace socket, reconnected whenever the app restarts. */
     private object Sender {
+        private const val ACTION_CLIP = "app.syncboard.CLIP"
+        @Volatile private var socketBroken = false
+        @Volatile private var lastBroadcast: String? = null
         private val NAME = "app.syncboard.clip"
         @Volatile private var sock: LocalSocket? = null
         @Volatile private var last: String? = null
@@ -82,6 +85,7 @@ class Module : IXposedHookLoadPackage {
         fun send(line: String) {
             last = line
             synchronized(lock) {
+                if (socketBroken) { fallback(line); return }
                 var s = sock
                 if (s == null || !s.isConnected) {
                     s = try {
@@ -89,7 +93,9 @@ class Module : IXposedHookLoadPackage {
                             connect(LocalSocketAddress(NAME, LocalSocketAddress.Namespace.ABSTRACT))
                         }.also { sock = it }
                     } catch (e: Exception) {
-                        schedule()
+                        SystemUiEngine.log("socket connect failed: ${e.javaClass.simpleName}: ${e.message}")
+                        socketBroken = true
+                        fallback(line)
                         return
                     }
                 }
@@ -97,11 +103,27 @@ class Module : IXposedHookLoadPackage {
                     s.outputStream.write((line + "\n").toByteArray())
                     s.outputStream.flush()
                 } catch (e: Exception) {
+                    SystemUiEngine.log("socket write failed: ${e.javaClass.simpleName}: ${e.message}")
                     runCatching { s.close() }
                     sock = null
-                    schedule()
+                    fallback(line)
                 }
             }
+        }
+
+        /** If the abstract socket is blocked (SELinux / app restart), use an explicit broadcast. */
+        private fun fallback(line: String) {
+            runCatching {
+                val app = SystemUiEngine.appContext ?: return
+                val text = JSONObject(line).optString("text")
+                if (text.isEmpty()) return
+                if (text == lastBroadcast) return
+                lastBroadcast = text
+                val i = android.content.Intent(ACTION_CLIP).setPackage("app.syncboard")
+                i.putExtra("text", text)
+                app.sendBroadcast(i)
+                SystemUiEngine.log("fallback broadcast sent, ${text.length} chars")
+            }.onFailure { SystemUiEngine.log("fallback failed: ${it.javaClass.simpleName}: ${it.message}") }
         }
 
         private fun schedule() {

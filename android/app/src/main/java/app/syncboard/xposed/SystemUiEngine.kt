@@ -22,11 +22,13 @@ object SystemUiEngine {
     private const val TAG = "YuClipSysUI"
     private const val SOCKET_NAME = "app.syncboard.sysui"
 
+    @Volatile var appContext: Context? = null
     @Volatile private var started = false
     @Volatile private var logFile: File? = null
     @Volatile private var lastClip: String = ""
 
     fun start(context: Context) {
+        appContext = context.applicationContext
         if (started) return
         started = true
         try {

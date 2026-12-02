@@ -35,6 +35,18 @@ class LsposedSyncService : Service() {
         }
     }
 
+    @Volatile private var bridge: ClipboardBridge? = null
+
+    private val clipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val text = i?.getStringExtra("text") ?: return
+            if (text.isEmpty()) return
+            log("clip via broadcast, ${text.length} chars")
+            runCatching { bridge?.inject(Clip.Text(text)) }
+                .onFailure { log("inject failed: ${it.javaClass.simpleName}: ${it.message}") }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -56,6 +68,10 @@ class LsposedSyncService : Service() {
         log("ClipPipe started")
         try {
             val b = ClipboardBridge(applicationContext, external = true)
+            bridge = b
+            val filter = android.content.IntentFilter(ACTION_CLIP)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(clipReceiver, filter, Context.RECEIVER_EXPORTED)
+            else registerReceiver(clipReceiver, filter)
             val cfg = Config.load(File(filesDir, "engine.json"))
             val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SyncBoard").apply { mkdirs() }
             var server: IpcServer? = null
@@ -88,6 +104,7 @@ class LsposedSyncService : Service() {
     companion object {
         private const val CH = "bridge"
         const val ACTION_PAIR = "app.syncboard.action.PAIR"
+        const val ACTION_CLIP = "app.syncboard.CLIP"
         @Volatile private var engineRef: Engine? = null
         @Volatile private var started = false
         fun start(ctx: Context) {
