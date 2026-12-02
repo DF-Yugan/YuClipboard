@@ -61,9 +61,7 @@ object Main {
         val engine = Engine(config, bridge, downloadDir, { ipc.broadcast(it) },
             ImageStore(File(stateDir, "clip")) { config.settings },
             setClip = { text ->
-                runCatching {
-                    DeviceClient.run(ctx, JSONObject().put("op", "clip").put("text", text))
-                }.isSuccess
+                DeviceClient.send(ctx, JSONObject().put("op", "clip").put("text", text))
             })
         ipc.start(engine, bridge)
         engine.start()

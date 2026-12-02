@@ -166,9 +166,7 @@ class LsposedSyncService : Service() {
                 ImageStore(File(filesDir, "clip")) { cfg.settings },
                 notify = { t, x -> postCloud(t, x) },
                 setClip = { text ->
-                    runCatching {
-                        DeviceClient.run(this, org.json.JSONObject().put("op", "clip").put("text", text))
-                    }.isSuccess
+                    DeviceClient.send(this, org.json.JSONObject().put("op", "clip").put("text", text))
                 })
             val token = java.util.UUID.randomUUID().toString()
             localToken = token

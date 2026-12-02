@@ -49,6 +49,24 @@ object DeviceClient {
         }
     }
 
+    /**
+     * Sends [req] to SystemUI without waiting for the answer.
+     *
+     * A root `app_process` daemon never receives the [ACTION_RES] reply, so callers that only
+     * care that the module *performs* the op (clipboard writes) use this instead of [run].
+     */
+    fun send(ctx: Context, req: JSONObject): Boolean = runCatching {
+        val rid = java.util.UUID.randomUUID().toString()
+        ctx.sendBroadcast(
+            Intent(ACTION_REQ).setPackage(SYSTEMUI)
+                .putExtra("rid", rid).putExtra("req", req.toString()),
+        )
+        true
+    }.getOrElse {
+        Log.w(TAG, "device client send failed: ${it.message}")
+        false
+    }
+
     /** Runs [req] in SystemUI; throws [OpError] on timeout so the caller can fall back. */
     fun run(ctx: Context, req: JSONObject): JSONObject {
         ensureRegistered(ctx)
