@@ -50,6 +50,8 @@ class Engine(
     private val images: ImageStore? = null,
     /** Where cloud pushes for this phone are shown; the app passes a real notifier. */
     private val notify: ((String, String) -> Unit)? = null,
+    /** Writes text to the clipboard the way this process can; null falls back to [bridge]. */
+    private val setClip: ((String) -> Boolean)? = null,
 ) {
     private val io = Executors.newCachedThreadPool()
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -225,12 +227,25 @@ class Engine(
         val app = data.optString("app", "云端")
         val summary = data.optString("summary")
         val code = data.optString("code")
-        if (category == "verification" && code.isNotEmpty()) bridge.setText(code)
+        if (category == "verification" && code.isNotEmpty()) writeClip(code)
         val title = if (category == "verification") "$app · 验证码" else app
         val body = summary.ifBlank { "新通知" }
         val show = notify ?: { t: String, x: String -> Cloud.notifyPhone(t, x) }
         runCatching { show(title, body) }.onFailure { DaemonLog.w("cloud notify failed: ${it.message}") }
         DaemonLog.i("cloud push: $category from $app")
+    }
+
+    /**
+     * Puts a cloud verification code on the clipboard. Android 10+ silently refuses
+     * `setPrimaryClip` from a background process, so this asks the LSPosed module inside
+     * SystemUI first and only falls back to writing here when the module is missing.
+     */
+    private fun writeClip(text: String) {
+        io.execute {
+            val viaSystemUi = setClip?.invoke(text) ?: false
+            if (!viaSystemUi) bridge.setText(text)
+            DaemonLog.i("cloud clip ${if (viaSystemUi) "via SystemUI" else "direct"}: ${text.length} chars")
+        }
     }
 
     /** Cloud actions from the app (see ipc/IpcServer handle("cloud")). */

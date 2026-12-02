@@ -15,6 +15,7 @@ import android.util.Log
 import app.syncboard.daemon.Clip
 import app.syncboard.daemon.ClipboardBridge
 import app.syncboard.daemon.Config
+import app.syncboard.daemon.DeviceClient
 import app.syncboard.daemon.Engine
 import app.syncboard.daemon.ImageStore
 import app.syncboard.daemon.IpcServer
@@ -163,7 +164,12 @@ class LsposedSyncService : Service() {
             var server: IpcServer? = null
             val e = Engine(cfg, b, dl, { ev -> runCatching { server?.broadcast(ev) } },
                 ImageStore(File(filesDir, "clip")) { cfg.settings },
-                notify = { t, x -> postCloud(t, x) })
+                notify = { t, x -> postCloud(t, x) },
+                setClip = { text ->
+                    runCatching {
+                        DeviceClient.run(this, org.json.JSONObject().put("op", "clip").put("text", text))
+                    }.isSuccess
+                })
             val token = java.util.UUID.randomUUID().toString()
             localToken = token
             server = IpcServer.bind({ Process.myUid() }) { localToken }

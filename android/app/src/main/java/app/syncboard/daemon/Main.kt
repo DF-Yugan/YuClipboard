@@ -59,7 +59,12 @@ object Main {
         val config = Config.load(File(stateDir, "config.json"))
         val bridge = ClipboardBridge(ctx)
         val engine = Engine(config, bridge, downloadDir, { ipc.broadcast(it) },
-            ImageStore(File(stateDir, "clip")) { config.settings })
+            ImageStore(File(stateDir, "clip")) { config.settings },
+            setClip = { text ->
+                runCatching {
+                    DeviceClient.run(ctx, JSONObject().put("op", "clip").put("text", text))
+                }.isSuccess
+            })
         ipc.start(engine, bridge)
         engine.start()
         pairUri?.let { engine.pairQr(it, viaAdb = true) }

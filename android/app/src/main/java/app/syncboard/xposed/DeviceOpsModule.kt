@@ -1,6 +1,8 @@
 package app.syncboard.xposed
 
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -63,7 +65,24 @@ object DeviceOpsModule {
         "status" -> status(ctx)
         "media" -> if (req.optString("action") == "lock") lock(ctx) else media(ctx, req.optString("action"))
         "open" -> open(ctx, req.optString("url"))
+        "clip" -> setClip(ctx, req.optString("text"))
         else -> throw IllegalArgumentException("不支持")
+    }
+
+    /**
+     * Writes the clipboard from SystemUI. The daemon and the app are background processes
+     * and Android 10+ refuses their `setPrimaryClip` silently, while SystemUI runs as the
+     * system uid and is always allowed to.
+     */
+    private fun setClip(ctx: Context, text: String): JSONObject {
+        if (text.isEmpty()) throw IllegalArgumentException("空内容")
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: throw IllegalStateException("没有剪贴板")
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            runCatching { cm.setPrimaryClip(ClipData.newPlainText("SyncBoard", text)) }
+                .onFailure { SystemUiEngine.log("set clip failed: ${it.message}") }
+        }
+        return ok()
     }
 
     private fun ok() = JSONObject().put("ok", true)
