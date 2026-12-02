@@ -158,6 +158,14 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".ipc.CloudNotifyReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="app.syncboard.CLOUD_NOTIFY" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name=".ipc.ClipProvider"
             android:authorities="app.syncboard.clip"

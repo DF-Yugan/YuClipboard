@@ -10,11 +10,32 @@ import java.util.Locale
  * Warnings that also go to `daemon.log` in the state directory: some ROMs (OriginOS) drop
  * logcat lines from non-system processes, so this is how problems on them can be read
  * (`adb shell cat /data/local/tmp/syncboard/daemon.log`). Kept under 64 KB.
+ *
+ * The in-app engine (LsposedSyncService) cannot write the shell-owned state directory, so
+ * it falls back to `daemon.log` in the app's own files directory.
  */
 object DaemonLog {
     private const val TAG = "SyncBoard"
-    private val file get() = File(Main.stateDir, "daemon.log")
     private val fmt = SimpleDateFormat("MM-dd HH:mm:ss", Locale.US)
+
+    /** Where this process last managed to write, decided once per process. */
+    @Volatile private var target: File? = null
+
+    private fun candidates(): List<File> = listOf(
+        File(Main.stateDir, "daemon.log"),
+        runCatching { File(ShellContext.init().filesDir, "daemon.log") }.getOrNull(),
+    ).filterNotNull()
+
+    private fun file(): File? {
+        target?.let { return it }
+        for (f in candidates()) {
+            if (runCatching { f.parentFile?.mkdirs(); f.appendText("") }.isSuccess) {
+                target = f
+                return f
+            }
+        }
+        return null
+    }
 
     fun i(msg: String) = write("I", msg, null).also { Log.i(TAG, msg) }
 
@@ -23,7 +44,7 @@ object DaemonLog {
     @Synchronized
     private fun write(level: String, msg: String, t: Throwable?) {
         runCatching {
-            val f = file
+            val f = file() ?: return
             if (f.length() > 64 * 1024) f.renameTo(File(f.path + ".1"))
             f.appendText("${fmt.format(Date())} $level $msg${t?.let { "\n  " + it.stackTraceToString().lines().take(8).joinToString("\n  ") } ?: ""}\n")
         }

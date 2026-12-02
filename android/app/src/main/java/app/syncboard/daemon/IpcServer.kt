@@ -161,6 +161,7 @@ class IpcServer private constructor(
             "pairCode" -> engine.pairCode(req.getString("host"), req.optInt("port", Config.PORT))
             "unpair" -> engine.unpair(req.getString("id"))
             "settings" -> engine.updateSettings(req.getJSONObject("settings"))
+            "cloud" -> engine.handleCloud(req)
             "clearImages" -> {
                 engine.clearImageCache()
                 writePlain(out, engine.status())

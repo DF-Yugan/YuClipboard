@@ -69,6 +69,18 @@ class Settings(
     var imageRetainDays: Int = 3,
     /** Upper bound for those images, in MB (oldest go first). 0 = no limit. */
     var imageCacheMb: Int = 300,
+    // Cloud relay (see docs/cloud-relay-and-mail.md). The device key is an Ed25519 PKCS#8
+    // private key and its X.509 public key, both base64: the server only knows the public half.
+    var cloudEnabled: Boolean = false,
+    var cloudDevice: String? = null,
+    var cloudPriv: String? = null,
+    var cloudPub: String? = null,
+    /** Pass phone notifications to the PC through the server (category decides clipboard). */
+    var cloudNotif: Boolean = false,
+    /** Days the server keeps notification summaries; 0 = forever. */
+    var cloudRetention: Int = 30,
+    /** Server-side QQ mail sync, toggled from the phone. */
+    var cloudMail: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("syncText", syncText).put("syncImages", syncImages)
@@ -77,6 +89,9 @@ class Settings(
         .put("autoDisableDevOptions", autoDisableDevOptions)
         .put("syncSmsCodes", syncSmsCodes).put("syncSms", syncSms).put("syncNotifications", syncNotifications).put("copyCameraPhotos", copyCameraPhotos).put("copyFolders", JSONArray(copyFolders))
         .put("imageRetainDays", imageRetainDays).put("imageCacheMb", imageCacheMb)
+        .put("cloudEnabled", cloudEnabled).put("cloudDevice", cloudDevice ?: JSONObject.NULL)
+        .put("cloudPriv", cloudPriv ?: JSONObject.NULL).put("cloudPub", cloudPub ?: JSONObject.NULL)
+        .put("cloudNotif", cloudNotif).put("cloudRetention", cloudRetention).put("cloudMail", cloudMail)
 
     fun update(o: JSONObject) {
         if (o.has("syncText")) syncText = o.getBoolean("syncText")
@@ -93,6 +108,13 @@ class Settings(
         o.optJSONArray("copyFolders")?.let { a -> copyFolders = List(a.length()) { a.getString(it) }.distinct() }
         if (o.has("imageRetainDays")) imageRetainDays = o.getInt("imageRetainDays").coerceIn(0, 365)
         if (o.has("imageCacheMb")) imageCacheMb = o.getInt("imageCacheMb").coerceIn(0, 10_000)
+        if (o.has("cloudEnabled")) cloudEnabled = o.getBoolean("cloudEnabled")
+        if (o.has("cloudDevice")) cloudDevice = o.optString("cloudDevice").ifEmpty { null }
+        if (o.has("cloudPriv")) cloudPriv = o.optString("cloudPriv").ifEmpty { null }
+        if (o.has("cloudPub")) cloudPub = o.optString("cloudPub").ifEmpty { null }
+        if (o.has("cloudNotif")) cloudNotif = o.getBoolean("cloudNotif")
+        if (o.has("cloudRetention")) cloudRetention = o.getInt("cloudRetention").coerceIn(0, 90)
+        if (o.has("cloudMail")) cloudMail = o.getBoolean("cloudMail")
     }
 }
 

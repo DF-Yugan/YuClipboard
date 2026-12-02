@@ -48,6 +48,8 @@ class Engine(
     private val downloadDir: File,
     private val emit: (JSONObject) -> Unit,
     private val images: ImageStore? = null,
+    /** Where cloud pushes for this phone are shown; the app passes a real notifier. */
+    private val notify: ((String, String) -> Unit)? = null,
 ) {
     private val io = Executors.newCachedThreadPool()
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -140,6 +142,15 @@ class Engine(
         if (!s.syncNotifications) return
         val title = o.optString("title")
         val text = o.optString("text")
+        // The relay carries the same notifications to the PC when it is off the LAN.
+        if (config.settings.cloudEnabled && config.settings.cloudNotif) {
+            val s2 = config.settings
+            Thread {
+                runCatching {
+                    Cloud.postNotif(s2, pkg, appLabel(pkg), title, text, o.optLong("ts", System.currentTimeMillis()))
+                }.onFailure { DaemonLog.w("cloud notif failed: ${it.message}") }
+            }.start()
+        }
         // The messaging app may post from a helper package (vivo: com.android.mms.service).
         if (smsApps.any { pkg == it || pkg.startsWith("$it.") }) {
             val found = SmsCode.find("$title $text")
@@ -163,10 +174,129 @@ class Engine(
                 return
             }
         }
+        if (config.settings.cloudEnabled && config.settings.cloudNotif) {
+            val s2 = config.settings
+            Thread {
+                runCatching {
+                    Cloud.postNotif(s2, pkg, appLabel(pkg), title, text, o.optLong("ts", System.currentTimeMillis()))
+                }.onFailure { DaemonLog.w("cloud notif failed: ${it.message}") }
+            }.start()
+        }
         if (!firstTime("n:$pkg:$title:$text")) return
         val m = Message.of("t" to "notif", "pkg" to pkg, "app" to appLabel(pkg), "title" to title, "text" to text,
             "ts" to o.optLong("ts", System.currentTimeMillis()))
         broadcast { it.writer.write(m) }
+    }
+
+    // ---------- cloud relay ----------
+
+    @Volatile private var cloudStop = false
+    @Volatile private var cloudConnected = false
+    @Volatile private var cloudError: String? = null
+    private var cloudThread: Thread? = null
+
+    private fun cloudStatus(): JSONObject = JSONObject()
+        .put("enabled", config.settings.cloudEnabled)
+        .put("bound", config.settings.cloudDevice != null && config.settings.cloudPriv != null)
+        .put("device", config.settings.cloudDevice)
+        .put("notifications", config.settings.cloudNotif)
+        .put("retention", config.settings.cloudRetention)
+        .put("mail", config.settings.cloudMail)
+        .put("connected", cloudConnected)
+        .put("lastError", cloudError ?: JSONObject.NULL)
+        .put("statusUrl", Cloud.STATUS_URL)
+
+    /** Keeps one relay socket thread alive while the cloud is enabled. */
+    private fun ensureCloud() {
+        if (cloudThread?.isAlive == true) return
+        if (!config.settings.cloudEnabled || config.settings.cloudDevice == null) return
+        cloudStop = false
+        cloudThread = Thread({
+            Cloud.runSocket({ config.settings }, { cloudStop || !config.settings.cloudEnabled }, ::onCloudPush) { on, err ->
+                cloudConnected = on
+                cloudError = err
+                runCatching { emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus())) }
+            }
+        }, "cloud-relay").apply { isDaemon = true; start() }
+    }
+
+    private fun onCloudPush(data: JSONObject) {
+        val category = data.optString("category", "notification")
+        val app = data.optString("app", "云端")
+        val summary = data.optString("summary")
+        val code = data.optString("code")
+        if (category == "verification" && code.isNotEmpty()) bridge.setText(code)
+        val title = if (category == "verification") "$app · 验证码" else app
+        val body = summary.ifBlank { "新通知" }
+        val show = notify ?: { t: String, x: String -> Cloud.notifyPhone(t, x) }
+        runCatching { show(title, body) }.onFailure { DaemonLog.w("cloud notify failed: ${it.message}") }
+        DaemonLog.i("cloud push: $category from $app")
+    }
+
+    /** Cloud actions from the app (see ipc/IpcServer handle("cloud")). */
+    fun handleCloud(req: JSONObject) {
+        val action = req.optString("action")
+        io.execute {
+            try {
+                when (action) {
+                    "status" -> emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()))
+                    "enroll" -> {
+                        val code = req.optString("code").trim()
+                        if (!Regex("""\d{6}""").matches(code)) throw RuntimeException("请输入 6 位数字绑定码")
+                        if (!Cloud.usable()) throw RuntimeException("这台手机的系统不支持所需的加密（需要 Android 13 及以上）")
+                        val keys = if (config.settings.cloudPriv != null && config.settings.cloudPub != null) {
+                            Cloud.Keys(config.settings.cloudPriv!!, config.settings.cloudPub!!)
+                        } else {
+                            Cloud.generate()
+                        }
+                        val device = Cloud.enroll(keys, code, config.name)
+                        config.settings.cloudPriv = keys.priv
+                        config.settings.cloudPub = keys.pub
+                        config.settings.cloudDevice = device
+                        config.settings.cloudEnabled = true
+                        config.settings.cloudNotif = true
+                        config.save()
+                        cloudStop = false
+                        ensureCloud()
+                        emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()))
+                    }
+                    "set" -> {
+                        config.settings.update(req.getJSONObject("settings"))
+                        config.save()
+                        val body = JSONObject()
+                        if (req.getJSONObject("settings").has("cloudRetention")) body.put("retention_days", config.settings.cloudRetention)
+                        if (req.getJSONObject("settings").has("cloudMail")) body.put("mail_enabled", config.settings.cloudMail)
+                        if (body.length() > 0 && config.settings.cloudDevice != null) Cloud.updateServer(config.settings, body)
+                        if (!config.settings.cloudEnabled) cloudStop = true
+                        ensureCloud()
+                        emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()))
+                    }
+                    "history" -> emit(JSONObject().put("event", "cloudHistory").put("data", Cloud.history(config.settings)))
+                    "clear" -> {
+                        Cloud.clearHistory(config.settings)
+                        emit(JSONObject().put("event", "cloudHistory").put("data", Cloud.history(config.settings)))
+                    }
+                    "mailTest" -> emit(
+                        JSONObject().put("event", "cloudMail").put(
+                            "data", Cloud.mailTest(config.settings, req.getString("user"), req.getString("pass")),
+                        ),
+                    )
+                    "unbind" -> {
+                        config.settings.cloudEnabled = false
+                        config.settings.cloudDevice = null
+                        config.settings.cloudPriv = null
+                        config.settings.cloudPub = null
+                        config.save()
+                        cloudStop = true
+                        emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()))
+                    }
+                    else -> throw RuntimeException("未知的云端操作")
+                }
+            } catch (e: Exception) {
+                DaemonLog.w("cloud $action failed: ${e.message}")
+                emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()).put("error", e.message ?: "失败"))
+            }
+        }
     }
 
     private val LISTENER = "app.syncboard/app.syncboard.ipc.NotifListener"
@@ -229,6 +359,7 @@ class Engine(
         applyMediaSettings()
         applySmsSetting()
         applyNotifSetting()
+        ensureCloud()
         images?.cleanup()
         timer.scheduleWithFixedDelay({ runCatching { ensureListener() } }, 60, 60, TimeUnit.SECONDS)
         timer.scheduleWithFixedDelay({
@@ -250,7 +381,7 @@ class Engine(
         }
         return JSONObject().put("event", "status").put("deviceId", config.deviceId).put("name", config.name)
             .put("pcs", pcs).put("settings", config.settings.toJson()).put("clients", clients())
-            .put("imageCache", imageCacheJson())
+            .put("imageCache", imageCacheJson()).put("cloud", cloudStatus())
     }
 
     private fun pushStatus() = emit(status())

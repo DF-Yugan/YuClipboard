@@ -113,6 +113,22 @@ class LsposedSyncService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /** A notification for mail/relay pushes; posted from the app so MIUI does not drop it. */
+    private fun postCloud(title: String, text: String) {
+        runCatching {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CLOUD_CH, "云端通知", NotificationManager.IMPORTANCE_HIGH))
+            val n = Notification.Builder(this, CLOUD_CH)
+                .setSmallIcon(app.syncboard.R.drawable.ic_tile)
+                .setContentTitle(title.take(60))
+                .setContentText(text.take(400))
+                .setStyle(Notification.BigTextStyle().bigText(text.take(400)))
+                .setAutoCancel(true)
+                .build()
+            nm.notify(title.hashCode(), n)
+        }.onFailure { log("cloud notification failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
@@ -146,7 +162,8 @@ class LsposedSyncService : Service() {
             val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SyncBoard").apply { mkdirs() }
             var server: IpcServer? = null
             val e = Engine(cfg, b, dl, { ev -> runCatching { server?.broadcast(ev) } },
-                ImageStore(File(filesDir, "clip")) { cfg.settings })
+                ImageStore(File(filesDir, "clip")) { cfg.settings },
+                notify = { t, x -> postCloud(t, x) })
             val token = java.util.UUID.randomUUID().toString()
             localToken = token
             server = IpcServer.bind({ Process.myUid() }) { localToken }
@@ -176,6 +193,8 @@ class LsposedSyncService : Service() {
 
     companion object {
         private const val CH = "bridge"
+        private const val CLOUD_CH = "cloud"
+        const val ACTION_CLOUD_NOTIFY = "app.syncboard.CLOUD_NOTIFY"
         const val ACTION_PAIR = "app.syncboard.action.PAIR"
         const val ACTION_CLIP = "app.syncboard.CLIP"
         const val ACTION_CLIP_IMAGE = "app.syncboard.CLIP_IMAGE"

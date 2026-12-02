@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -718,6 +719,31 @@ private fun SettingsScreen(
     var confirmStop by remember { mutableStateOf(false) }
     var pickFolders by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    // Cloud relay status/commands (handled by the daemon, relayed over IPC).
+    var cloud by remember { mutableStateOf((conn as? DaemonClient.Conn.Running)?.status?.optJSONObject("cloud")) }
+    var cloudHistory by remember { mutableStateOf<JSONObject?>(null) }
+    var bindCloud by remember { mutableStateOf(false) }
+    var bindCode by remember { mutableStateOf("") }
+    fun cloudCmd(vararg kv: Pair<String, Any?>) {
+        val o = JSONObject().put("cmd", "cloud")
+        kv.forEach { (k, v) -> o.put(k, v) }
+        client.send(o)
+    }
+    LaunchedEffect(Unit) { cloudCmd("action" to "status") }
+    LaunchedEffect(client) {
+        client.events.collect { ev ->
+            when (ev.optString("event")) {
+                "cloud" -> {
+                    ev.optJSONObject("cloud")?.let { cloud = it }
+                    ev.optString("error").takeIf { it.isNotEmpty() }?.let {
+                        Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+                    }
+                }
+                "cloudHistory" -> cloudHistory = ev.optJSONObject("data")
+                "cloudMail" -> Toast.makeText(ctx, "邮箱连接正常，已保存", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     // Opened from the home banner: show the update row (its progress) at the bottom.
     LaunchedEffect(scroll.maxValue) { if (Updates.askOnOpen && scroll.maxValue > 0) scroll.scrollTo(scroll.maxValue) }
 
@@ -787,6 +813,119 @@ private fun SettingsScreen(
                 ToggleRow("App 通知同步到电脑", s.optBoolean("syncNotifications"),
                     "微信、QQ 等 App 的新通知用 Windows 通知显示，5G 消息里的验证码也能同步。开启后会多一个约 11 MB 的通知接收进程") { set("syncNotifications", it) }
             }
+        }
+
+        SectionLabel("云端中继", trailing = {
+            val on = cloud?.optBoolean("connected") == true
+            Dot(if (on) LocalPalette.current.green else LocalPalette.current.muted, 7)
+            Spacer(Modifier.width(6.dp))
+            Text(if (on) "在线" else "离线", fontSize = 12.sp, color = LocalPalette.current.muted)
+        })
+        Group {
+            val enabled = cloud?.optBoolean("enabled") == true
+            val bound = cloud?.optBoolean("bound") == true
+            ToggleRow("开启云端中继", enabled,
+                "不在同一 Wi-Fi 时，手机通知经服务器转到电脑（只传文字，图片和文件仍用局域网）") { on ->
+                if (on && !bound) bindCloud = true
+                else cloudCmd("action" to "set", "settings" to JSONObject().put("cloudEnabled", on))
+            }
+            Divider()
+            ActionRow(
+                if (bound) "已绑定这台手机" else "绑定这台手机",
+                if (!bound) "在 status.df-yugan.online 查看 6 位绑定码，10 分钟内有效"
+                else cloud?.optString("device").orEmpty(),
+            ) { bindCloud = true }
+            Divider()
+            ToggleRow("通知推送到电脑", cloud?.optBoolean("notifications") == true,
+                if (cloud?.optBoolean("connected") == true) "微信等通知会经云端即时到达电脑"
+                else "验证码到达时还会直接复制到电脑剪贴板") {
+                cloudCmd("action" to "set", "settings" to JSONObject().put("cloudNotif", it))
+            }
+            Divider()
+            val days = cloud?.optInt("retention", 30) ?: 30
+            ActionRow("云端历史留存", if (days <= 0) "永久保留，可随时手动清理" else "$days 天后自动删除，可随时手动清理") {
+                val next = when (days) { 1 -> 3; 3 -> 7; 7 -> 30; 30 -> 90; 90 -> 0; else -> 1 }
+                cloudCmd("action" to "set", "settings" to JSONObject().put("cloudRetention", next))
+            }
+            Divider()
+            ToggleRow("同步 QQ 邮箱", cloud?.optBoolean("mail") == true,
+                "邮件摘要推送到电脑和手机，验证码邮件会写两端剪贴板") {
+                cloudCmd("action" to "set", "settings" to JSONObject().put("cloudMail", it))
+            }
+            Divider()
+            ActionRow("云端历史", "查看服务器上保存的通知与邮件摘要") { cloudCmd("action" to "history") }
+            if (cloud?.optString("lastError").orEmpty().isNotEmpty()) {
+                Divider()
+                Hint("连接问题：" + cloud?.optString("lastError").orEmpty())
+            }
+        }
+
+        if (bindCloud) {
+            AlertDialog(
+                onDismissRequest = { bindCloud = false },
+                title = { Text("绑定这台手机") },
+                text = {
+                    Column {
+                        Text("在 status.df-yugan.online 打开状态页，输入那里显示的 6 位绑定码（每 10 分钟轮换）。",
+                            fontSize = 13.sp, color = LocalPalette.current.muted, lineHeight = 19.sp)
+                        OutlinedTextField(
+                            value = bindCode,
+                            onValueChange = { v -> bindCode = v.filter { it.isDigit() }.take(6) },
+                            singleLine = true,
+                            placeholder = { Text("6 位数字", fontSize = 16.sp, color = LocalPalette.current.muted) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = 20.sp, letterSpacing = 6.sp),
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = bindCode.length == 6, onClick = {
+                        cloudCmd("action" to "enroll", "code" to bindCode, "name" to android.os.Build.MODEL, "platform" to "android")
+                        bindCloud = false
+                        bindCode = ""
+                        Toast.makeText(ctx, "正在绑定…", Toast.LENGTH_SHORT).show()
+                    }) { Text("绑定") }
+                },
+                dismissButton = { TextButton(onClick = { bindCloud = false }) { Text("取消") } },
+            )
+        }
+
+        cloudHistory?.let { h ->
+            val items = h.optJSONArray("items")
+            AlertDialog(
+                onDismissRequest = { cloudHistory = null },
+                title = { Text("云端历史") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState()).heightIn(max = 420.dp)) {
+                        if (items == null || items.length() == 0) {
+                            Text("没有记录", fontSize = 14.sp, color = LocalPalette.current.muted)
+                        } else {
+                            for (i in 0 until items.length()) {
+                                val it0 = items.optJSONObject(i) ?: continue
+                                val app = it0.optString("app").ifEmpty { if (it0.optString("kind") == "mail") "邮箱" else "通知" }
+                                val sum = it0.optString("summary").ifEmpty { "（无摘要）" }
+                                Column(Modifier.padding(vertical = 8.dp)) {
+                                    Text(app, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = LocalPalette.current.muted)
+                                    Text(sum, fontSize = 15.sp, color = LocalPalette.current.ink)
+                                    val code = it0.optString("code")
+                                    if (code.isNotEmpty()) Text("验证码 $code", fontSize = 13.sp, color = LocalPalette.current.green)
+                                    Text(fmtTime(it0.optLong("ts")), fontSize = 11.sp, color = LocalPalette.current.muted)
+                                    Divider()
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        cloudCmd("action" to "clear")
+                        cloudHistory = null
+                        Toast.makeText(ctx, "已清理云端历史", Toast.LENGTH_SHORT).show()
+                    }) { Text("清空") }
+                },
+                dismissButton = { TextButton(onClick = { cloudHistory = null }) { Text("关闭") } },
+            )
         }
 
         SectionLabel("外观")
@@ -1098,6 +1237,18 @@ private fun UpdateRow(client: DaemonClient, running: Boolean) {
             containerColor = p.surface,
         )
     }
+}
+
+private fun fmtTime(ms: Long): String {
+    if (ms <= 0) return ""
+    val now = System.currentTimeMillis()
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = ms }
+    val today = java.util.Calendar.getInstance()
+    val sameDay = cal.get(java.util.Calendar.YEAR) == today.get(java.util.Calendar.YEAR) &&
+        cal.get(java.util.Calendar.DAY_OF_YEAR) == today.get(java.util.Calendar.DAY_OF_YEAR)
+    val hm = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+    if (sameDay && now - ms < 86_400_000L) return "今天 $hm"
+    return String.format("%02d-%02d %s", cal.get(java.util.Calendar.MONTH) + 1, cal.get(java.util.Calendar.DAY_OF_MONTH), hm)
 }
 
 private fun appVersion(ctx: android.content.Context) =
