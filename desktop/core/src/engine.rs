@@ -534,6 +534,21 @@ impl Engine {
     pub fn adopt_peer(&self, id: &str, name: &str, platform: &str, psk: [u8; 32], addr: &str) -> Result<()> {
         {
             let mut s = self.store.lock().unwrap();
+            // A reinstalled phone shows up with a new id but the same name and
+            // address; drop the stale record so the device list has one entry.
+            let stale: Vec<String> = s
+                .config.peers
+                .iter()
+                .filter(|p| {
+                    p.id != id
+                        && p.name == name
+                        && p.last_addr.as_deref() == Some(addr)
+                })
+                .map(|p| p.id.clone())
+                .collect();
+            for old in stale {
+                s.config.peers.retain(|p| p.id != old);
+            }
             s.upsert_peer(Peer {
                 id: id.to_string(),
                 name: name.to_string(),
@@ -1171,7 +1186,10 @@ mod tests {
 
     #[test]
     fn unique_paths() {
-        let dir = std::env::temp_dir().join(format!("sb-test-{}", crypto::random_id()));
+        // %TEMP% is read-only for this account on some Windows machines.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("sb-test-{}", crypto::random_id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.txt"), b"x").unwrap();
         assert_eq!(unique_path(&dir, "a.txt"), dir.join("a (1).txt"));

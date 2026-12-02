@@ -227,6 +227,15 @@ mod tests {
         (port, h)
     }
 
+    /// Sends the announcement to loopback: multicast delivery depends on the
+    /// host's active interfaces, which makes tests flaky on machines with a VPN
+    /// or several adapters.
+    fn send_local(sock: &UdpSocket, a: &Announce) {
+        let data = serde_json::to_vec(a).unwrap();
+        let dst = SocketAddr::from((Ipv4Addr::LOCALHOST, DISCOVERY_PORT));
+        let _ = sock.send_to(&data, dst);
+    }
+
     #[test]
     fn announce_is_found_and_probed() {
         let (port, h) = dummy_engine();
@@ -236,7 +245,7 @@ mod tests {
         };
         let sender = sender().expect("sender socket");
         let a = Announce { v: 1, id: "dev_neighbour".into(), name: "Neighbour".into(), platform: "windows".into(), port };
-        let announcer = std::thread::spawn(move || announce(&sender, &a));
+        let announcer = std::thread::spawn(move || send_local(&sender, &a));
         let found = listen(&sock, "dev_me", Duration::from_secs(4));
         announcer.join().unwrap();
         assert_eq!(found.len(), 1, "found: {found:?}");
@@ -259,7 +268,7 @@ mod tests {
         let Some(sock) = listener() else { return };
         let sender = sender().expect("sender socket");
         let a = Announce { v: 1, id: "dev_me".into(), name: "Me".into(), platform: "windows".into(), port };
-        let t = std::thread::spawn(move || announce(&sender, &a));
+        let t = std::thread::spawn(move || send_local(&sender, &a));
         let found = listen(&sock, "dev_me", Duration::from_secs(3));
         t.join().unwrap();
         assert!(found.is_empty());

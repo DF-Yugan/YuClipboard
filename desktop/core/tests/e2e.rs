@@ -20,7 +20,11 @@ async fn next_event(rx: &mut UnboundedReceiver<Event>, pred: impl Fn(&Event) -> 
 }
 
 fn temp_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!("sb-e2e-{}", crypto::random_id()))
+    // %TEMP% is not writable for this account on some Windows machines, so keep
+    // test state inside the crate's target directory.
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("test-tmp");
+    let _ = std::fs::create_dir_all(&base);
+    base.join(format!("sb-e2e-{}", crypto::random_id()))
 }
 
 #[tokio::test]
