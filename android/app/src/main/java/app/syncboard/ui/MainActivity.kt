@@ -250,6 +250,33 @@ private fun HomeScreen(
             }
         }
 
+        if (!android.os.Environment.isExternalStorageManager()) {
+            // Not a runtime permission: Android only exposes it as 特殊权限 → 所有文件访问.
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(p.surface)
+                    .clickable {
+                        runCatching {
+                            ctx.startActivity(
+                                Intent(
+                                    android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:" + ctx.packageName),
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Dot(p.amber, 7)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "允许「所有文件访问权限」，电脑才能管理手机文件",
+                    fontSize = 13.sp, color = p.ink, modifier = Modifier.weight(1f),
+                )
+                Text("去开启 ›", fontSize = 13.sp, color = p.ink, fontWeight = FontWeight.SemiBold)
+            }
+        }
+
         when (conn) {
             DaemonClient.Conn.Checking -> Spacer(Modifier.height(200.dp))
             DaemonClient.Conn.NotRunning -> ServiceDown()

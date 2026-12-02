@@ -22,7 +22,8 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuil
 use tauri_plugin_dialog::DialogExt;
 
 const MAIN: &str = "main";
-/// The 添加手机 QR stays valid this long. The UI only replaces it well before that, because
+/// Once per run: tell the user where the window went after the first close.
+static HINT_SHOWN: AtomicBool = AtomicBool::new(false);/// The 添加手机 QR stays valid this long. The UI only replaces it well before that, because
 /// replacing it abandons a scan in progress (the phone keeps waiting on the old code).
 const WIFI_QR_TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -1021,6 +1022,21 @@ fn main() {
     app.run(|app, event| match event {
         // Keep running in the tray after the last window closes.
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        // Closing the panel keeps SyncBoard in the tray instead of quitting.
+        RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == MAIN => {
+            api.prevent_close();
+            if let Some(w) = app.get_webview_window(MAIN) {
+                let _ = w.hide();
+            }
+            if !HINT_SHOWN.swap(true, Ordering::Relaxed) {
+                std::thread::spawn(|| {
+                    let _ = notify::try_show(
+                        "SyncBoard 仍在后台运行",
+                        &["窗口已收起：右下角托盘 ^ 里可以找到它，左键单击打开面板，右键菜单里退出。"],
+                    );
+                });
+            }
+        }
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == MAIN || label == files::FILES => {
             let app = app.clone();
             std::thread::spawn(move || {
