@@ -251,7 +251,7 @@ private fun HomeScreen(
             }
         }
 
-        if (!android.os.Environment.isExternalStorageManager()) {
+        if (!runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)) {
             // Not a runtime permission: Android only exposes it as 特殊权限 → 所有文件访问.
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(12.dp)).background(p.surface)
@@ -957,7 +957,7 @@ private fun SettingsScreen(
             ) { autoRecover = it; AppPrefs.setAutoRecover(ctx, it) }
         }
 
-        val allFiles = android.os.Environment.isExternalStorageManager()
+        val allFiles = runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
         SectionLabel("文件")
         Group {
             ActionRow(

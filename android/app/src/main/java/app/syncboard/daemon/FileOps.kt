@@ -50,7 +50,7 @@ object FileOps {
     /** Android 11+ hides most of shared storage from apps unless the user grants this. */
     private fun ensureAllFiles() {
         if (android.os.Build.VERSION.SDK_INT < 30) return
-        if (!android.os.Environment.isExternalStorageManager()) {
+        if (!runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)) {
             throw OpError("请在手机 SyncBoard 的「设置」里打开「所有文件访问权限」")
         }
     }

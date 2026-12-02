@@ -170,7 +170,12 @@ class LsposedSyncService : Service() {
                 })
             val token = java.util.UUID.randomUUID().toString()
             localToken = token
-            server = IpcServer.bind({ Process.myUid() }) { localToken }
+            val bound = runCatching { IpcServer.bind({ Process.myUid() }) { token } }.getOrNull()
+            if (bound == null) {
+                log("IPC port busy - the daemon owns sync, in-app engine stays off")
+                return
+            }
+            server = bound
             server.start(e, b)
             ClipPipe.onClip { t -> b.inject(Clip.Text(t)) }
             engineRef = e

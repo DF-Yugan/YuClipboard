@@ -21,7 +21,8 @@ class CopyCodeActivity : Activity() {
         if (code.isNotEmpty()) {
             runCatching {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("SyncBoard", code))
+                val label = intent.getStringExtra("label") ?: "SyncBoard"
+                cm.setPrimaryClip(ClipData.newPlainText(label, code))
                 val back = cm.primaryClip?.takeIf { it.itemCount > 0 }
                     ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
                 android.util.Log.i("SyncBoard", "copy code $code -> readback ${if (back == code) "ok" else back.ifEmpty { "empty" }}")

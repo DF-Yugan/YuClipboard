@@ -70,9 +70,8 @@ object SystemUiEngine {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.addPrimaryClipChangedListener {
             try {
-                val clip = cm.primaryClip
-                val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
-                if (text.isNullOrEmpty()) return@addPrimaryClipChangedListener
+                val text = clipboardText(context, cm.primaryClip)
+                    ?: return@addPrimaryClipChangedListener
                 if (text == lastClip) return@addPrimaryClipChangedListener
                 lastClip = text
                 log("clip: ${text.take(120)}")
@@ -81,6 +80,19 @@ object SystemUiEngine {
                 log("clip error: ${t.javaClass.simpleName}: ${t.message}")
             }
         }
+    }
+
+    /** 只认纯文本：图片和文件走 ACTION_CLIP_IMAGE，二进制内容不能当文字转发。 */
+    private fun clipboardText(ctx: Context, clip: android.content.ClipData?): String? {
+        if (clip == null || clip.itemCount == 0) return null
+        val item = clip.getItemAt(0)
+        if (item.uri != null) return null
+        val text = item.text?.toString() ?: item.htmlText ?: return null
+        if (text.isEmpty() || text.length > 20000) return null
+        for (ch in text) {
+            if (ch.code < 32 && ch != '\n' && ch != '\r' && ch != '\t') return null
+        }
+        return text
     }
 
     /** 有的 ROM 不回调监听器，兜底每 1.5 秒轮询一次。 */
@@ -92,9 +104,8 @@ object SystemUiEngine {
                     Thread.sleep(1500)
                     val ctx = appContext ?: continue
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
-                        ?.getItemAt(0)?.coerceToText(ctx)?.toString()
-                    if (text.isNullOrEmpty() || text == lastClip) continue
+                    val text = clipboardText(ctx, cm.primaryClip)
+                    if (text == null || text == lastClip) continue
                     lastClip = text
                     log("clip poll: ${text.take(80)}")
                     pushClip(ctx, text)
