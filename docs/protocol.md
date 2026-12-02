@@ -53,7 +53,7 @@ S → C  hello   { v: 1, devId, pubKey, nonce, caps }
 | `file.chunk` | 双向 | `seq`, `data` | 256 KiB/块，sha256 校验 |
 | `file.end` | 双向 | `hash` | 整文件校验 |
 | `otp.code` | 手机 → 电脑 | `code`, `src`, `ttl` | `src` = sms/notification；`ttl` 秒后对端可清空 |
-| `notify.push` | 双向 | `app`, `title`, `body`, `category`, `actions[]` | 手机通知镜像/电脑通知下发；`category` 见 email.md |
+| `notify.push` | 双向 | `app`, `title`, `body`, `category`, `actions[]` | **仅用于弹通知，禁止写剪贴板**；手机通知→电脑弹窗（Windows Toast），电脑通知→手机状态栏；`category` 见 email.md |
 | `mail.event` | 服务端 → 设备 | `account`, `category`, `summary`, `code`, `receivedAt` | 邮件摘要事件；验证码含 `code` |
 | `settings.sync` | 双向 | `scope`, `payload` | 通知白名单、AI 开关等设置的增量同步 |
 | `ack` | 双向 | `for`（被确认的 id） | 可靠投递 |

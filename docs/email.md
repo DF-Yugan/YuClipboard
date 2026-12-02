@@ -49,6 +49,7 @@ postgres：mail_accounts（凭据密文、last_uid）、mail_events（摘要/分
 ## 4. 通知同步（手机 ⇄ 电脑）
 
 - 手机端 `NotificationListenerService` 捕获全部通知；首次见到某 App 时**默认放行并记录**，用户可在设置里按 App 关闭（第二次起不再同步），形成「先全量、后收敛」的白名单。
+- **通知只弹窗**：手机通知在电脑上以 Windows Toast 呈现，**不写入电脑剪贴板**；电脑通知同理只推送到手机状态栏。验证码走独立的 `otp.code` 通道，不与通知混用。
 - 同步字段：App、标题、正文、时间、类别；**不同步图片**（用户已确认）。
 - Android 15 起含验证码的通知默认隐藏内容 → 需要 `adb shell appops set <pkg> RECEIVE_SENSITIVE_NOTIFICATIONS allow`，App 内置引导页检测并一键打开教程。
 - 电脑通知 → 手机：桌面端把 Windows 通知（邮件、下载完成等）经同一通道推给手机，避免两套逻辑。
