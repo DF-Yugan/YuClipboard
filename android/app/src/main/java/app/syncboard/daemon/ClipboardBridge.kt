@@ -37,6 +37,7 @@ private fun ByteArray.toHexString() = joinToString("") { "%02x".format(it) }
  * fetches them over IPC when another app pastes.
  */
 class ClipboardBridge(context: Context, private val external: Boolean = false) {
+    private val ctx = context.applicationContext
     private val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     val resolver: android.content.ContentResolver = context.contentResolver
     private val main = Handler(Looper.getMainLooper())
@@ -126,6 +127,25 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
             if (c.moveToFirst()) android.content.ContentUris.withAppendedId(images, c.getLong(0)) to (c.getString(1) ?: "image/png") else null
         }
     }.onFailure { Log.w(TAG, "MediaStore lookup failed", it) }.getOrNull()
+
+    /** Puts a received image on the clipboard as a MediaStore item, so any app can paste it. */
+    fun setImageRobust(png: ByteArray) {
+        val uri = runCatching {
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "yuclip-${Crypto.randomId()}.png")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/YuClipboard")
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val resolver = ctx.contentResolver
+            val target = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return setImage(png)
+            resolver.openOutputStream(target)?.use { it.write(png) } ?: return setImage(png)
+            values.clear(); values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(target, values, null, null)
+            target
+        }.getOrNull()
+        if (uri != null) setMediaImage(uri, "image/png") else setImage(png)
+    }
 
     fun setImage(png: ByteArray) {
         val name = "clip-${Crypto.randomId()}.png"

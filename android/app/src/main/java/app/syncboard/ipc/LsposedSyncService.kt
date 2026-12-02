@@ -47,6 +47,69 @@ class LsposedSyncService : Service() {
         }
     }
 
+    // ---- screenshots: MIUI drops a new file under Pictures/Screenshots; forward it ----
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var lastShotId = -1L
+    private val shotObserver = object : android.database.ContentObserver(ui) {
+        override fun onChange(selfChange: Boolean, uri: android.net.Uri?) { scheduleShotScan() }
+    }
+
+    private fun scheduleShotScan() {
+        ui.removeCallbacks(shotScan)
+        ui.postDelayed(shotScan, 1200)
+    }
+
+    private val shotScan = Runnable {
+        Thread {
+            runCatching { scanScreenshots() }
+                .onFailure { log("screenshot scan failed: ${it.javaClass.simpleName}: ${it.message}") }
+        }.start()
+    }
+
+    private fun scanScreenshots() {
+        val projection = arrayOf(
+            android.provider.BaseColumns._ID,
+            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+            android.provider.MediaStore.MediaColumns.DATE_ADDED,
+            android.provider.MediaStore.MediaColumns.MIME_TYPE,
+        )
+        val since = System.currentTimeMillis() / 1000 - 20
+        val cursor = contentResolver.query(
+            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, projection,
+            "${android.provider.MediaStore.MediaColumns.DATE_ADDED} >= ?", arrayOf(since.toString()),
+            "${android.provider.MediaStore.MediaColumns.DATE_ADDED} DESC",
+        ) ?: return
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val path = c.getString(1) ?: ""
+                val mime = c.getString(3) ?: ""
+                if (id <= lastShotId) continue
+                lastShotId = id
+                if (!path.contains("Screenshot", true) || path.contains("YuClipboard")) continue
+                if (!mime.startsWith("image/")) continue
+                val uri = android.content.ContentUris.withAppendedId(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: continue
+                log("screenshot captured, ${bytes.size} bytes (id=$id, $path)")
+                bridge?.inject(Clip.Image(bytes))
+            }
+        }
+    }
+
+    private val imageReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) {
+            val uri = i?.getStringExtra("uri")?.let { android.net.Uri.parse(it) } ?: return
+            Thread {
+                runCatching {
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
+                    log("image via broadcast, ${bytes.size} bytes")
+                    bridge?.inject(Clip.Image(bytes))
+                }.onFailure { log("image inject failed: ${it.javaClass.simpleName}: ${it.message}") }
+            }.start()
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -72,6 +135,12 @@ class LsposedSyncService : Service() {
             val filter = android.content.IntentFilter(ACTION_CLIP)
             if (Build.VERSION.SDK_INT >= 33) registerReceiver(clipReceiver, filter, Context.RECEIVER_EXPORTED)
             else registerReceiver(clipReceiver, filter)
+            val imgFilter = android.content.IntentFilter(ACTION_CLIP_IMAGE)
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(imageReceiver, imgFilter, Context.RECEIVER_EXPORTED)
+            else registerReceiver(imageReceiver, imgFilter)
+            contentResolver.registerContentObserver(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, shotObserver)
+            log("screenshot observer registered")
             val cfg = Config.load(File(filesDir, "engine.json"))
             val dl = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "SyncBoard").apply { mkdirs() }
             var server: IpcServer? = null
@@ -105,6 +174,7 @@ class LsposedSyncService : Service() {
         private const val CH = "bridge"
         const val ACTION_PAIR = "app.syncboard.action.PAIR"
         const val ACTION_CLIP = "app.syncboard.CLIP"
+        const val ACTION_CLIP_IMAGE = "app.syncboard.CLIP_IMAGE"
         @Volatile private var engineRef: Engine? = null
         @Volatile private var started = false
         fun start(ctx: Context) {

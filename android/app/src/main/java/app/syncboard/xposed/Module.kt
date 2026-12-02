@@ -44,6 +44,11 @@ class Module : IXposedHookLoadPackage {
         })
     }
 
+    private val ACTION_CLIP_IMAGE = "app.syncboard.CLIP_IMAGE"
+    @Volatile private var lastImageUri: android.net.Uri? = null
+
+    private fun appCtxOf(): Context = SystemUiEngine.appContext ?: throw IllegalStateException("no ctx")
+
     private fun attach(ctx: Context) {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
         val main = Handler(Looper.getMainLooper())
@@ -66,10 +71,46 @@ class Module : IXposedHookLoadPackage {
         if (desc.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return
         if (desc.label?.toString() == "SyncBoard" || desc.label?.toString() == "YuClipboard") return
         if (clip.itemCount == 0) return
-        val text = clip.getItemAt(0).text?.toString() ?: return
+        val item = clip.getItemAt(0)
+        val uri = item.uri
+        if (uri != null && clip.description.getMimeType(0)?.startsWith("image/") == true) {
+            runCatching { forwardImage(appCtxOf(), uri) }
+            return
+        }
+        val text = item.text?.toString() ?: return
         if (text.isEmpty()) return
         val msg = JSONObject().put("t", "clip").put("text", text).put("ts", System.currentTimeMillis())
         Sender.send(msg.toString())
+    }
+
+    /** Images cannot fit through a broadcast; hand the app a MediaStore URI instead. */
+    private fun forwardImage(context: Context, uri: android.net.Uri) {
+        if (uri.authority == "app.syncboard.clip") return          // our own write
+        if (uri == lastImageUri) return                            // just forwarded
+        val bytes = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        }.getOrNull() ?: return
+        val png = runCatching { app.syncboard.daemon.ClipboardBridge.toPng(bytes, 8 * 1024 * 1024) }.getOrNull() ?: return
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "yuclip-${System.currentTimeMillis()}.png")
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/YuClipboard")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val target = runCatching {
+            resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        }.getOrNull() ?: return
+        runCatching {
+            resolver.openOutputStream(target)?.use { it.write(png) }
+            values.clear(); values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            resolver.update(target, values, null, null)
+        }.onFailure { SystemUiEngine.log("image save failed: ${it.javaClass.simpleName}: ${it.message}"); return }
+        lastImageUri = target
+        SystemUiEngine.log("image forwarded, ${png.size} bytes -> $target")
+        val i = android.content.Intent(ACTION_CLIP_IMAGE).setPackage("app.syncboard")
+        i.putExtra("uri", target.toString())
+        SystemUiEngine.appContext?.sendBroadcast(i)
     }
 
     /** One long-lived abstract-namespace socket, reconnected whenever the app restarts. */
