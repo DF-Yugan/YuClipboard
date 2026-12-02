@@ -19,7 +19,7 @@ if (releaseSigning.isEmpty() && System.getenv("SYNCBOARD_REQUIRE_SIGNING") == "1
 android {
     namespace = "app.syncboard"
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {

@@ -42,3 +42,4 @@ desktop.ini
 _ops/ssh/
 _ops/*.log
 _ops/*.pyc
+local.properties
