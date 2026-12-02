@@ -179,10 +179,10 @@
 | --- | --- | --- |
 | 验证码 → 电脑通知 + 剪贴板 | ✅ 4s | `[cloud] push app=短信 category=verification` + `[cloud] code copied to clipboard`，`Get-Clipboard` = 验证码 |
 | 微信/QQ/抖音通知 → 电脑通知，剪贴板不变 | ✅ | 三条 `[cloud] push … category=notification`，剪贴板哨兵未变 |
-| QQ 邮件 → 电脑+手机通知，验证码写两端 | ✅ ~1–12s | 服务端 `mail notification pushed`；电脑剪贴板=验证码；手机模块日志 `device op clip done`+`clip: <码>` |
+| QQ 邮件 → 电脑+手机通知，验证码写两端 | ⚠️ ~1–12s | 服务端 `mail notification pushed`；电脑剪贴板=验证码；手机侧 HyperOS 会丢掉后台 `setPrimaryClip`（模块 `op=clip` 返回 ok 但回读为空），已加通知「复制验证码」按钮（前台 Activity 写入），自动写剪贴板仅部分状态生效 |
 | 断网/重启后 WSS 重连 + 离线补发 | ✅ 2.3s | 重启 `clip-server` 后 2.3s 重连；离线邮件重连后补发、`offline` 表清零 |
 | 历史/留存/清理 | ✅ | 保留期扫描 `retention sweep removed=3`；`/v1/history/clear` 后为 0；DB 无正文字段 |
 | `clip.image` → `text_only` | ✅ | smoke2 全绿 |
 | 回归 / /admin /cover-api/health /relay/ | ✅ 200 | 线上 urllib 检查 |
 
-**已知偏离**：邮件授权码/DeepSeek key 存 SQLite 而非 `/etc`（ADR-0023）；手机验证码剪贴板写入依赖 LSPosed 模块（ADR-0026），升级 APK 后需重启 SystemUI/手机让模块重新注入，且**熄屏/锁屏时 MIUI 可能丢弃写入**（亮屏下正常）；桌面启动若从仓库目录直接运行会因沙箱拒绝写 `%APPDATA%\SyncBoard` 而退出，用安装后的 exe 或拷到临时目录运行（历史问题，非本次引入）；DeepSeek key 未配置时走正则兜底。
+**已知偏离**：邮件授权码/DeepSeek key 存 SQLite 而非 `/etc`（ADR-0023）；手机验证码剪贴板写入依赖 LSPosed 模块（ADR-0026），升级 APK 后需重启 SystemUI/手机让模块重新注入；HyperOS 17 对**非前台**进程的 `setPrimaryClip` 会静默丢弃（模块 `op=clip` 能返回 `{"ok":true}`，但 `op=clipread` 回读为空，连 SystemUI 自己后台读也被拦），因此通知里给了「复制验证码」行动按钮（点击 → 透明 `CopyCodeActivity` 前台写入），自动写仅在部分状态下生效；桌面启动若从仓库目录直接运行会因沙箱拒绝写 `%APPDATA%\SyncBoard` 而退出，用安装后的 exe 或拷到临时目录运行（历史问题，非本次引入）；DeepSeek key 未配置时走正则兜底。
