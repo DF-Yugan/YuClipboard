@@ -232,9 +232,13 @@
         <div class="lan">
           <div class="lan-head">
             <span>附近的电脑</span>
-            <button class="link" id="lanScan">手动扫描本网段</button>
+            <span class="row-btns">
+              <button class="link" id="lanDiag">连接诊断</button>
+              <button class="link" id="lanScan">手动扫描本网段</button>
+            </span>
           </div>
           <ul class="lan-list" id="lanList"><li class="fine">打开此面板时才会搜索…</li></ul>
+          <div class="lan-diag" id="lanDiagResult" hidden></div>
         </div>
         <p class="fine alt"><button class="link" data-go="app">‹ 连接手机</button></p>
       </div>

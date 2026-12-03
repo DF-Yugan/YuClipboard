@@ -209,6 +209,45 @@ function renderLan(list) {
 
 const DISCOVERING_TEXT = "正在搜索局域网设备…";
 
+function renderLanDiagnostics(d) {
+  const box = $("lanDiagResult");
+  const interfaces = (d.interfaces || [])
+    .map((n) => `<li><b>${esc(n.name)}</b> · ${esc(n.ip)}/${esc(n.prefix)} · 广播 ${esc(n.broadcast)}</li>`)
+    .join("");
+  const online = (d.peers || [])
+    .filter((p) => p.connected)
+    .map((p) => p.name)
+    .filter(Boolean);
+  const hints = (d.hints || []).map((h) => `<li>${esc(h)}</li>`).join("");
+  box.innerHTML = `
+    <div class="lan-diag-row"><span>本机引擎探测</span><span class="${d.selfProbe ? "good" : "bad"}">${d.selfProbe ? "正常" : "失败"}</span></div>
+    <div class="lan-diag-row"><span>监听端口</span><span>TCP ${esc(d.listeningPort)} · 发现 UDP ${esc(d.discoveryPort)}</span></div>
+    <div class="lan-diag-row"><span>在线设备</span><span>${online.length ? esc(online.join("、")) : "无"}</span></div>
+    <div class="lan-diag-row"><span>当前网卡</span><span>${(d.interfaces || []).length} 个</span></div>
+    ${interfaces ? `<ul>${interfaces}</ul>` : ""}
+    ${hints ? `<ul>${hints}</ul>` : ""}`;
+  box.hidden = false;
+}
+
+async function runLanDiagnostics() {
+  const btn = $("lanDiag");
+  boxHide();
+  btn.disabled = true;
+  const label = btn.textContent;
+  btn.textContent = "检查中…";
+  try {
+    renderLanDiagnostics(await call("lan_diagnostics"));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+function boxHide() {
+  const box = $("lanDiagResult");
+  if (box) box.hidden = true;
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   listen("lan", (e) => tab === "lan" && renderLan(e.payload.devices)).catch(() => {});
   listen("lanScan", (e) => {
@@ -219,6 +258,8 @@ window.addEventListener("DOMContentLoaded", () => {
   listen("lanCode", (e) => toast(`配对码 ${e.payload.code} · 请在对方电脑上确认`)).catch(() => {});
   const scan = $("lanScan");
   if (scan) scan.onclick = () => { toast("正在扫描本网段…"); invoke("lan_scan").catch((e) => toast(String(e))); };
+  const diag = $("lanDiag");
+  if (diag) diag.onclick = () => runLanDiagnostics().catch(() => {});
 });
 
 // ---------- adding a phone ----------

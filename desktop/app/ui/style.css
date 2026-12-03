@@ -238,3 +238,10 @@ footer { color: var(--muted); font-size: 12px; margin: 22px 2px 0; }
 .lan-list li .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lan-list li .sub { color: var(--muted); font-size: 11px; }
 .lan-list button { flex: none; }
+.lan-diag { margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12px; color: var(--muted); line-height: 1.55; }
+.lan-diag b { color: var(--text); font-weight: 550; }
+.lan-diag .lan-diag-row { display: flex; justify-content: space-between; gap: 12px; }
+.lan-diag .lan-diag-row span:last-child { overflow-wrap: anywhere; text-align: right; }
+.lan-diag ul { margin: 6px 0 0; padding-left: 17px; }
+.lan-diag .good { color: #23804b; }
+.lan-diag .bad { color: #b33a32; }

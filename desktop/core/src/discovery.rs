@@ -6,7 +6,9 @@
 //! it is offered to the user, so a stale or spoofed announcement cannot be listed.
 
 use anyhow::{bail, Result};
+use if_addrs::IfAddr;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,6 +40,16 @@ pub struct Found {
     pub platform: String,
 }
 
+/// A usable IPv4 interface shown by the connection diagnostics panel.
+#[derive(Clone, Debug, Serialize)]
+pub struct LocalNetwork {
+    pub name: String,
+    pub ip: String,
+    pub prefix: u8,
+    pub netmask: String,
+    pub broadcast: String,
+}
+
 /// Binds the discovery port and joins the group on the default interface.
 /// Returns `None` when another instance already holds the port; announcing still
 /// works from an ephemeral socket, so callers fall back to `announce_socket`.
@@ -51,18 +63,26 @@ pub fn listener() -> Option<UdpSocket> {
 /// A socket for sending only (bound to an ephemeral port, TTL 1).
 pub fn sender() -> Option<UdpSocket> {
     let sock = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    let _ = sock.set_broadcast(true);
     let _ = sock.set_multicast_ttl_v4(1);
     let _ = sock.set_multicast_loop_v4(true);
     Some(sock)
 }
 
-/// Sends the announcement three times (100 and 400 ms apart, cumulative 500 ms).
+/// Sends the announcement three times to multicast and each LAN interface's
+/// broadcast address. Broadcasts are the fallback for Wi-Fi drivers, VPNs and
+/// Windows adapters that only join multicast on their default interface.
 pub fn announce(sock: &UdpSocket, a: &Announce) {
     let Ok(buf) = serde_json::to_vec(a) else { return };
-    let to = SocketAddr::from((GROUP, DISCOVERY_PORT));
+    let mut targets = vec![SocketAddr::from((GROUP, DISCOVERY_PORT))];
+    targets.extend(broadcast_addrs().into_iter().map(|ip| SocketAddr::from((ip, DISCOVERY_PORT))));
+    targets.sort();
+    targets.dedup();
     for delay in [0u64, 100, 400] {
         std::thread::sleep(Duration::from_millis(delay));
-        let _ = sock.send_to(&buf, to);
+        for target in &targets {
+            let _ = sock.send_to(&buf, target);
+        }
     }
 }
 
@@ -131,54 +151,92 @@ pub fn probe(ip: &IpAddr, port: u16) -> bool {
             .unwrap_or(false)
 }
 
-/// The local IPv4 addresses worth scanning: the default route's address and any
-/// other non-loopback ones. Falls back to an empty list when there is no route.
-pub fn local_addrs() -> Vec<Ipv4Addr> {
+/// Every usable IPv4 interface, including hotspot, VPN and virtual adapters.
+/// The default-route-only lookup used previously missed other LANs when more
+/// than one adapter was active.
+pub fn local_networks() -> Vec<LocalNetwork> {
     let mut out = Vec::new();
-    let sock = match UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) {
-        Ok(s) => s,
-        Err(_) => return out,
-    };
-    // Connecting a UDP socket sends nothing; it only picks the outgoing interface.
-    if sock.connect((Ipv4Addr::new(8, 8, 8, 8), 80)).is_ok() {
-        if let Ok(local) = sock.local_addr() {
-            if let IpAddr::V4(v4) = local.ip() {
-                out.push(v4);
-            }
+    let mut seen = HashSet::new();
+    for iface in if_addrs::get_if_addrs().unwrap_or_default() {
+        let IfAddr::V4(v4) = iface.addr else { continue };
+        if v4.is_loopback() || v4.is_link_local() || v4.netmask.is_unspecified() {
+            continue;
         }
+        if !seen.insert((v4.ip, v4.prefixlen)) {
+            continue;
+        }
+        let broadcast = v4
+            .broadcast
+            .unwrap_or_else(|| Ipv4Addr::from(u32::from(v4.ip) | !u32::from(v4.netmask)));
+        out.push(LocalNetwork {
+            name: iface.name,
+            ip: v4.ip.to_string(),
+            prefix: v4.prefixlen,
+            netmask: v4.netmask.to_string(),
+            broadcast: broadcast.to_string(),
+        });
     }
+    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.ip.cmp(&b.ip)));
     out
 }
 
-/// Probes every host in the /24 around the local address on the engine port.
+/// The local IPv4 addresses worth scanning.
+pub fn local_addrs() -> Vec<Ipv4Addr> {
+    local_networks().into_iter().filter_map(|n| n.ip.parse().ok()).collect()
+}
+
+/// Broadcast addresses used for discovery announcements.
+pub fn broadcast_addrs() -> Vec<Ipv4Addr> {
+    local_networks().into_iter().filter_map(|n| n.broadcast.parse().ok()).collect()
+}
+
+/// The /24 around each local address. This intentionally treats every adapter
+/// as a /24 because the manual scan and the existing UI have always operated on
+/// /24; broader prefixes would make a click scan tens of thousands of hosts.
+fn scan_bases(addrs: impl IntoIterator<Item = Ipv4Addr>) -> Vec<Ipv4Addr> {
+    let mut bases = Vec::new();
+    let mut seen = HashSet::new();
+    for ip in addrs {
+        let o = ip.octets();
+        let base = Ipv4Addr::new(o[0], o[1], o[2], 0);
+        if seen.insert(base) {
+            bases.push(base);
+        }
+    }
+    bases
+}
+
+/// Probes every host in every local /24 on the engine port.
 /// Only used by the explicit 手动扫描 button.
 pub fn scan_subnet(port: u16, cancel: &AtomicBool) -> Vec<String> {
-    let mut live = Vec::new();
-    for base in local_addrs() {
+    let mut set = Vec::new();
+    let mut seen = HashSet::new();
+    for base in scan_bases(local_addrs()) {
         let o = base.octets();
-        let mut set = Vec::new();
         for host in 1u8..=254 {
             let ip = Ipv4Addr::new(o[0], o[1], o[2], host);
-            set.push(ip);
-        }
-        let live_addr: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-        std::thread::scope(|scope| {
-            for chunk in set.chunks(64) {
-                let live_addr = &live_addr;
-                scope.spawn(move || {
-                    for ip in chunk {
-                        if cancel.load(Ordering::Relaxed) {
-                            return;
-                        }
-                        if probe(&IpAddr::V4(*ip), port) {
-                            live_addr.lock().unwrap().push(ip.to_string());
-                        }
-                    }
-                });
+            if seen.insert(ip) {
+                set.push(ip);
             }
-        });
-        live.extend(live_addr.into_inner().unwrap_or_default());
+        }
     }
+    let live_addr: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for chunk in set.chunks(64) {
+            let live_addr = &live_addr;
+            scope.spawn(move || {
+                for ip in chunk {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    if probe(&IpAddr::V4(*ip), port) {
+                        live_addr.lock().unwrap().push(ip.to_string());
+                    }
+                }
+            });
+        }
+    });
+    let mut live = live_addr.into_inner().unwrap_or_default();
     live.sort();
     live
 }
@@ -260,6 +318,40 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         drop(l);
         assert!(!probe(&IpAddr::V4(Ipv4Addr::LOCALHOST), port));
+    }
+
+    #[test]
+    fn scan_bases_cover_and_deduplicate_multiple_interfaces() {
+        let bases = scan_bases([
+            Ipv4Addr::new(192, 168, 31, 182),
+            Ipv4Addr::new(192, 168, 31, 1),
+            Ipv4Addr::new(192, 168, 43, 1),
+            Ipv4Addr::new(10, 0, 0, 8),
+        ]);
+        assert_eq!(
+            bases,
+            vec![
+                Ipv4Addr::new(192, 168, 31, 0),
+                Ipv4Addr::new(192, 168, 43, 0),
+                Ipv4Addr::new(10, 0, 0, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn detected_local_networks_are_well_formed() {
+        for network in local_networks() {
+            let ip: Ipv4Addr = network.ip.parse().expect("interface IPv4");
+            let netmask: Ipv4Addr = network.netmask.parse().expect("interface netmask");
+            let broadcast: Ipv4Addr = network.broadcast.parse().expect("interface broadcast");
+            assert!(!ip.is_loopback());
+            assert!(!ip.is_link_local());
+            assert_eq!(network.prefix, u32::from(netmask).count_ones() as u8);
+            assert_eq!(
+                broadcast,
+                Ipv4Addr::from(u32::from(ip) | !u32::from(netmask))
+            );
+        }
     }
 
     #[test]

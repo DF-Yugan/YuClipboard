@@ -96,6 +96,53 @@ pub fn lan_state() -> Value {
     json!({"running": DISCOVERING.load(Ordering::SeqCst), "devices": items})
 }
 
+/// A read-only snapshot for the desktop Connection Doctor. It deliberately
+/// composes the existing engine state instead of introducing another network
+/// manager, so pairing, sessions and cloud behavior remain unchanged.
+#[tauri::command]
+pub async fn lan_diagnostics(st: State<'_, App>) -> Result<Value, String> {
+    let state = crate::state_json(&st);
+    let port = st.engine.port();
+    let self_probe = tauri::async_runtime::spawn_blocking(move || {
+        discovery::probe(&std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), port)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let interfaces = discovery::local_networks();
+    let peers = state.get("peers").cloned().unwrap_or_else(|| json!([]));
+    let online = peers
+        .as_array()
+        .map(|items| items.iter().filter(|p| p.get("connected") == Some(&Value::Bool(true))).count())
+        .unwrap_or(0);
+    let mut hints = Vec::new();
+    if interfaces.is_empty() {
+        hints.push("没有检测到可用的 IPv4 局域网接口，请先连接 Wi-Fi 或热点。");
+    }
+    if !self_probe {
+        hints.push("本机 SyncBoard 引擎没有回应探测，请检查端口是否被占用。");
+    }
+    if online == 0 {
+        hints.push("当前没有在线设备；请确认对方已启动 SyncBoard，并允许专用网络防火墙访问。");
+    }
+    if !interfaces.is_empty() {
+        hints.push("仍然发现不了时，确认路由器未开启 AP/客户端隔离，或尝试手动扫描本网段。");
+    }
+    Ok(json!({
+        "supported": true,
+        "deviceName": state.get("name").cloned().unwrap_or(Value::Null),
+        "listeningPort": st.engine.port(),
+        "discoveryPort": discovery::DISCOVERY_PORT,
+        "selfProbe": self_probe,
+        "interfaces": interfaces,
+        "peers": peers,
+        "onlineCount": online,
+        "discoveryRunning": DISCOVERING.load(Ordering::SeqCst),
+        "foundCount": found().lock().unwrap().len(),
+        "cloudBound": state.pointer("/settings/cloud_device").is_some_and(|v| !v.is_null()),
+        "hints": hints,
+    }))
+}
+
 /// Explicit 手动扫描本网段: probes every host in the local /24 on the engine port.
 /// Never automatic, because it is 254 connection attempts.
 #[tauri::command]

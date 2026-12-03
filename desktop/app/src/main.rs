@@ -1108,6 +1108,7 @@ fn main() {
             cloud_host::cloud_history, cloud_host::cloud_history_clear, cloud_host::cloud_mail_test,
             lan_host::lan_discover,
             lan_host::lan_state,
+            lan_host::lan_diagnostics,
             lan_host::lan_scan,
             lan_host::lan_pair,
             cloud_host::cloud_unbind
