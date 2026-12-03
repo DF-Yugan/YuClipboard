@@ -7,7 +7,15 @@ let qrTimer = null;
 let currentReq = null;
 let available = null; // newer release version found by "检查更新"
 let audioState = null;
-let audioBusy = false;
+let audioStatusPromise = null;
+let audioStatusQueued = false;
+let audioSetTail = Promise.resolve();
+let audioSetPending = 0;
+const audioControlLocks = new Map();
+const audioVolumeTimers = new Map();
+const audioPointerLocks = new Map();
+const audioKeyboardLocks = new Map();
+const audioFocusLocks = new Map();
 
 const PHONE_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>';
 
@@ -971,6 +979,75 @@ $("mailTestBtn").onclick = async () => {
 
 // ---------- Windows audio devices ----------
 
+function audioRevision(value) {
+  const revision = Number(value?.revision);
+  return Number.isFinite(revision) ? revision : -1;
+}
+
+function audioErrorText(value) {
+  const text = String(value || "");
+  if (text.includes("AUDIO_UNSUPPORTED_PLATFORM")) return "当前系统不支持音频设备控制";
+  if (text.includes("AUDIO_DEVICE_NOT_FOUND")) return "音频设备不存在或已经被移除";
+  if (text.includes("AUDIO_DEVICE_INACTIVE")) return "音频设备当前不可用";
+  if (text.includes("AUDIO_INVALID_VALUE")) return "音频设置值无效";
+  if (text.includes("AUDIO_SET_DEFAULT_FAILED")) return "切换默认音频设备失败";
+  if (text.includes("AUDIO_SET_VOLUME_FAILED")) return "调整音量失败";
+  if (text.includes("AUDIO_SET_MUTE_FAILED")) return "切换静音失败";
+  if (text.includes("AUDIO_WASAPI_ERROR")) return "Windows 音频服务读取失败";
+  return text || "音频设备操作失败";
+}
+
+function audioControlKey(element) {
+  if (!element) return "";
+  if (element.id === "audioDefaultOutput" || element.id === "audioDefaultInput") return element.id;
+  return element.dataset?.audioVolume ? `volume:${element.dataset.audioVolume}` : "";
+}
+
+function addAudioControlLock(element, source) {
+  const key = audioControlKey(element);
+  if (!key) return null;
+  const lock = { key, token: Symbol(source) };
+  const locks = audioControlLocks.get(key) || new Set();
+  locks.add(lock.token);
+  audioControlLocks.set(key, locks);
+  return lock;
+}
+
+function releaseAudioControlLock(lock) {
+  if (!lock) return;
+  const locks = audioControlLocks.get(lock.key);
+  if (!locks) return;
+  locks.delete(lock.token);
+  if (!locks.size) audioControlLocks.delete(lock.key);
+  if (!audioControlLocks.size) renderAudio();
+}
+
+function acquireInteractionLock(registry, element, source) {
+  const key = audioControlKey(element);
+  if (!key || registry.has(key)) return;
+  const lock = addAudioControlLock(element, source);
+  if (lock) registry.set(key, lock);
+}
+
+function releaseInteractionLock(registry, key) {
+  const lock = registry.get(key);
+  if (!lock) return;
+  registry.delete(key);
+  releaseAudioControlLock(lock);
+}
+
+function releaseAllInteractionLocks(registry) {
+  for (const key of [...registry.keys()]) releaseInteractionLock(registry, key);
+}
+
+function acceptAudioSnapshot(next) {
+  if (!next) return false;
+  if (audioState && audioRevision(next) < audioRevision(audioState)) return false;
+  audioState = next;
+  if (!audioControlLocks.size) renderAudio();
+  return true;
+}
+
 function audioDeviceOptions(devices, kind) {
   return devices
     .filter((d) => d.kind === kind && d.state === "active")
@@ -1008,8 +1085,6 @@ function audioDeviceRow(d) {
 function renderAudio() {
   const hint = $("audioStatusHint");
   const controls = $("audioControls");
-  const refresh = $("audioRefreshBtn");
-  refresh.disabled = audioBusy;
   if (!audioState) {
     hint.textContent = "正在读取 Windows 音频设备…";
     hint.hidden = false;
@@ -1017,7 +1092,7 @@ function renderAudio() {
     return;
   }
   if (!audioState.supported) {
-    hint.textContent = audioState.error || "当前系统不支持音频设备控制";
+    hint.textContent = audioErrorText(audioState.error);
     hint.hidden = false;
     controls.hidden = true;
     return;
@@ -1035,64 +1110,120 @@ function renderAudio() {
   $("audioDefaultInput").value = inputValue;
   $("audioOutputList").innerHTML = outputs.length ? outputs.map(audioDeviceRow).join("") : `<div class="empty">没有在线的输出设备</div>`;
   $("audioInputList").innerHTML = inputs.length ? inputs.map(audioDeviceRow).join("") : `<div class="empty">没有在线的输入设备</div>`;
-  hint.textContent = audioBusy ? "正在应用音频设置…" : "设备和设置已同步";
+  hint.textContent = audioSetPending ? "正在应用音频设置…" : "在线设备和设置已同步";
   hint.hidden = false;
   controls.hidden = false;
-  $("audioDefaultOutput").disabled = !audioState.capabilities?.setDefault || audioBusy;
-  $("audioDefaultInput").disabled = !audioState.capabilities?.setDefault || audioBusy;
+  $("audioDefaultOutput").disabled = !audioState.capabilities?.setDefault;
+  $("audioDefaultInput").disabled = !audioState.capabilities?.setDefault;
 }
 
-async function refreshAudioStatus() {
-  audioBusy = true;
-  renderAudio();
-  try {
-    audioState = await invoke("audio_status");
-  } catch (e) {
-    audioState = { supported: false, error: String(e), devices: [], capabilities: {} };
-    toast(String(e), "error");
-  } finally {
-    audioBusy = false;
-    renderAudio();
+function refreshAudioStatus() {
+  if (audioStatusPromise) {
+    audioStatusQueued = true;
+    return audioStatusPromise;
   }
+  audioStatusPromise = (async () => {
+    do {
+      audioStatusQueued = false;
+      try {
+        acceptAudioSnapshot(await invoke("audio_status"));
+      } catch (e) {
+        toast(String(e), "error");
+        if (!audioState) {
+          audioState = { supported: false, error: String(e), devices: [], capabilities: {} };
+          renderAudio();
+        }
+      }
+    } while (audioStatusQueued);
+  })().finally(() => {
+    audioStatusPromise = null;
+  });
+  return audioStatusPromise;
 }
 
-async function applyAudio(request) {
-  if (audioBusy) return;
-  audioBusy = true;
-  renderAudio();
-  try {
-    audioState = await invoke("audio_set", { request });
-  } catch (e) {
-    toast(String(e), "error");
-  } finally {
-    audioBusy = false;
-    renderAudio();
+function enqueueAudioSet(request, element = null) {
+  const requestLock = element ? addAudioControlLock(element, "request") : null;
+  audioSetPending++;
+  const task = audioSetTail.then(async () => {
+    try {
+      acceptAudioSnapshot(await invoke("audio_set", { request }));
+    } catch (e) {
+      toast(String(e), "error");
+    } finally {
+      audioSetPending--;
+      releaseAudioControlLock(requestLock);
+      if (!audioControlLocks.size) renderAudio();
+    }
+  });
+  audioSetTail = task.catch(() => {});
+  return task;
+}
+
+function scheduleAudioVolume(element) {
+  const deviceId = element.dataset.audioVolume;
+  if (!deviceId) return;
+  let entry = audioVolumeTimers.get(deviceId);
+  if (!entry) {
+    entry = {
+      timer: null,
+      lock: addAudioControlLock(element, "volume-debounce"),
+    };
+    audioVolumeTimers.set(deviceId, entry);
   }
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => {
+    const current = audioVolumeTimers.get(deviceId);
+    if (!current) return;
+    audioVolumeTimers.delete(deviceId);
+    const request = { op: "setVolume", deviceId, volumePercent: Number(element.value) };
+    enqueueAudioSet(request, element);
+    releaseAudioControlLock(current.lock);
+  }, 150);
 }
 
 $("audioRefreshBtn").onclick = refreshAudioStatus;
 $("audioDefaultOutput").onchange = (e) => {
-  if (e.target.value) applyAudio({ op: "setDefault", deviceId: e.target.value, role: "all" });
+  if (e.target.value) enqueueAudioSet({ op: "setDefault", deviceId: e.target.value, role: "all" }, e.target);
 };
 $("audioDefaultInput").onchange = (e) => {
-  if (e.target.value) applyAudio({ op: "setDefault", deviceId: e.target.value, role: "all" });
+  if (e.target.value) enqueueAudioSet({ op: "setDefault", deviceId: e.target.value, role: "all" }, e.target);
 };
-$("audioPanel").addEventListener("change", (e) => {
+$("audioPanel").addEventListener("input", (e) => {
   const volume = e.target.closest("[data-audio-volume]");
-  if (volume) applyAudio({ op: "setVolume", deviceId: volume.dataset.audioVolume, volumePercent: Number(volume.value) });
+  if (volume) scheduleAudioVolume(volume);
+});
+$("audioPanel").addEventListener("pointerdown", (e) => {
+  const control = e.target.closest("[data-audio-volume], #audioDefaultOutput, #audioDefaultInput");
+  if (control) acquireInteractionLock(audioPointerLocks, control, "pointer");
+});
+$("audioPanel").addEventListener("keydown", (e) => {
+  const control = e.target.closest("[data-audio-volume]");
+  if (control) acquireInteractionLock(audioKeyboardLocks, control, "keyboard");
+});
+$("audioPanel").addEventListener("focusin", (e) => {
+  const select = e.target.closest("#audioDefaultOutput, #audioDefaultInput");
+  if (select) acquireInteractionLock(audioFocusLocks, select, "focus");
+});
+$("audioPanel").addEventListener("focusout", (e) => {
+  const select = e.target.closest("#audioDefaultOutput, #audioDefaultInput");
+  if (select) releaseInteractionLock(audioFocusLocks, audioControlKey(select));
 });
 $("audioPanel").addEventListener("click", (e) => {
   const button = e.target.closest("[data-audio-mute]");
   if (!button) return;
   const device = audioState?.devices?.find((d) => d.id === button.dataset.audioMute);
-  if (device) applyAudio({ op: "setMute", deviceId: device.id, muted: !device.muted });
+  if (device) enqueueAudioSet({ op: "setMute", deviceId: device.id, muted: !device.muted });
+});
+window.addEventListener("pointerup", () => releaseAllInteractionLocks(audioPointerLocks), true);
+window.addEventListener("pointercancel", () => releaseAllInteractionLocks(audioPointerLocks), true);
+window.addEventListener("keyup", () => releaseAllInteractionLocks(audioKeyboardLocks), true);
+window.addEventListener("blur", () => {
+  releaseAllInteractionLocks(audioPointerLocks);
+  releaseAllInteractionLocks(audioKeyboardLocks);
 });
 listen("audioState", (e) => {
   const next = e.payload;
-  if (!next || !audioState || Number(next.revision || 0) >= Number(audioState.revision || 0)) {
-    audioState = next;
-    renderAudio();
-  }
+  if (acceptAudioSnapshot(next) && audioStatusPromise) audioStatusQueued = true;
 });
 
 // Only while this window exists (it is destroyed in light mode): no background polling.
