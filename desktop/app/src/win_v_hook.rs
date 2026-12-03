@@ -1,0 +1,82 @@
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::AppHandle;
+
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicBool = AtomicBool::new(false);
+static COMBO_ACTIVE: AtomicBool = AtomicBool::new(false);
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+pub fn set_enabled(app: &AppHandle, enabled: bool) {
+    ENABLED.store(enabled, Ordering::Relaxed);
+    if enabled {
+        let _ = APP.set(app.clone());
+        ensure_started();
+    }
+}
+
+#[cfg(windows)]
+fn ensure_started() {
+    if STARTED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetMessageW, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL,
+        };
+        let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) };
+        match hook {
+            Ok(_) => eprintln!("[win-v] optional takeover hook installed"),
+            Err(error) => {
+                STARTED.store(false, Ordering::Relaxed);
+                eprintln!("[win-v] hook failed: {error}");
+                return;
+            }
+        }
+        let mut message = Default::default();
+        unsafe {
+            while GetMessageW(&mut message, None, 0, 0).0 > 0 {
+                let _ = TranslateMessage(&message);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn ensure_started() {}
+
+#[cfg(windows)]
+unsafe extern "system" fn keyboard_proc(
+    code: i32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LWIN, VK_RWIN, VK_V,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    };
+    if code == HC_ACTION as i32 && ENABLED.load(Ordering::Relaxed) {
+        let event = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let vk = event.vkCode as u16;
+        let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000) != 0
+            || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000) != 0;
+        if vk == VK_V.0 && win_down && matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            if !COMBO_ACTIVE.swap(true, Ordering::Relaxed) {
+                if let Some(app) = APP.get() {
+                    crate::quick_panel::show(app);
+                }
+            }
+            return windows::Win32::Foundation::LRESULT(1);
+        }
+        if vk == VK_V.0
+            && COMBO_ACTIVE.load(Ordering::Relaxed)
+            && matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP)
+        {
+            COMBO_ACTIVE.store(false, Ordering::Relaxed);
+            return windows::Win32::Foundation::LRESULT(1);
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}

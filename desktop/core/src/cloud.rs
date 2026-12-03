@@ -191,6 +191,33 @@ impl CloudClient {
         self.call("POST", "/v1/mail/test", Some(&json!({"user": user, "pass": pass})))
     }
 
+    pub fn put_snippet_envelope(
+        &self,
+        recipient: &str,
+        sender_peer: &str,
+        nonce: &str,
+        ciphertext: &str,
+    ) -> Result<Value> {
+        self.call(
+            "POST",
+            "/v1/snippet-envelopes",
+            Some(&json!({
+                "recipient": recipient,
+                "sender_peer": sender_peer,
+                "nonce": nonce,
+                "ciphertext": ciphertext,
+            })),
+        )
+    }
+
+    pub fn snippet_envelopes(&self, recipient: &str) -> Result<Value> {
+        self.call(
+            "GET",
+            &format!("/v1/snippet-envelopes?recipient={recipient}"),
+            None,
+        )
+    }
+
     /// Handshake frame for the relay WebSocket (signed over `GET /ws`).
     pub fn ws_auth(&self) -> Value {
         let ts = now_ms();

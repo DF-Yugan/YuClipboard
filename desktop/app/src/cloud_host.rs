@@ -5,9 +5,12 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use syncboard_core::cloud::{self, CloudClient};
+use syncboard_core::crypto;
+use syncboard_core::snippets::Snippet;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::{log, notify, App as St};
@@ -258,6 +261,8 @@ pub fn start_ws(app: AppHandle) {
                     backoff = 2;
                     set_error(None);
                     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
+                    let mut snippet_poll = tokio::time::interval(Duration::from_secs(300));
+                    snippet_poll.tick().await;
                     loop {
                         tokio::select! {
                             _ = heartbeat.tick() => {
@@ -265,6 +270,7 @@ pub fn start_ws(app: AppHandle) {
                                     break;
                                 }
                             }
+                            _ = snippet_poll.tick() => pull_snippets(app.clone()),
                             msg = ws.next() => match msg {
                                 Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t))) => {
                                     handle_frame(&app, &client, &mut ws, &t).await;
@@ -291,6 +297,95 @@ pub fn start_ws(app: AppHandle) {
     });
 }
 
+/// Uploads an encrypted full snippet snapshot for each paired Windows PC.
+pub fn push_snippets(app: AppHandle) {
+    std::thread::spawn(move || {
+        let st = app.state::<St>();
+        let client = match client_for(&st) {
+            Ok(client) if st.engine.with_store(|s| s.config.settings.cloud_enabled) => client,
+            _ => return,
+        };
+        let local_id = st.engine.device_id();
+        let snapshot = match serde_json::to_vec(&st.snippets.sync_snapshot()) {
+            Ok(snapshot) if snapshot.len() <= 6 * 1024 * 1024 => snapshot,
+            _ => {
+                log("[snippet-cloud] snapshot too large or invalid");
+                return;
+            }
+        };
+        for peer in st.engine.peers().into_iter().filter(|peer| peer.platform == "windows") {
+            let Ok(psk) = base64::engine::general_purpose::STANDARD.decode(&peer.psk) else {
+                continue;
+            };
+            let Ok(key) = <[u8; 32]>::try_from(psk.as_slice()) else {
+                continue;
+            };
+            let aad = format!("ysync/snippets/{}/{}", peer.id, local_id);
+            let sealed = crypto::seal_blob(&key, aad.as_bytes(), &snapshot);
+            let nonce = base64::engine::general_purpose::STANDARD.encode(&sealed[..12]);
+            let ciphertext = base64::engine::general_purpose::STANDARD.encode(sealed);
+            if let Err(error) = client.put_snippet_envelope(&peer.id, &local_id, &nonce, &ciphertext) {
+                log(&format!("[snippet-cloud] upload to {} failed: {error:#}", peer.id));
+                return;
+            }
+        }
+    });
+}
+
+/// Fetches encrypted envelopes addressed to this PC and merges decryptable snapshots.
+pub fn pull_snippets(app: AppHandle) {
+    std::thread::spawn(move || {
+        let st = app.state::<St>();
+        let client = match client_for(&st) {
+            Ok(client) if st.engine.with_store(|s| s.config.settings.cloud_enabled) => client,
+            _ => return,
+        };
+        let own_id = st.engine.device_id();
+        let value = match client.snippet_envelopes(&own_id) {
+            Ok(value) => value,
+            Err(error) => {
+                log(&format!("[snippet-cloud] fetch failed: {error:#}"));
+                return;
+            }
+        };
+        let peers = st.engine.peers();
+        let mut changed = false;
+        for item in value["items"].as_array().into_iter().flatten() {
+            let sender_peer = item["senderPeer"].as_str().unwrap_or_default();
+            let ciphertext = item["ciphertext"].as_str().unwrap_or_default();
+            let Some(peer) = peers.iter().find(|peer| peer.id == sender_peer && peer.platform == "windows") else {
+                continue;
+            };
+            let Ok(psk) = base64::engine::general_purpose::STANDARD.decode(&peer.psk) else {
+                continue;
+            };
+            let Ok(key) = <[u8; 32]>::try_from(psk.as_slice()) else {
+                continue;
+            };
+            let Ok(sealed) = base64::engine::general_purpose::STANDARD.decode(ciphertext) else {
+                continue;
+            };
+            let aad = format!("ysync/snippets/{own_id}/{sender_peer}");
+            let Ok(plain) = crypto::open_blob(&key, aad.as_bytes(), &sealed) else {
+                log(&format!("[snippet-cloud] decrypt from {sender_peer} failed"));
+                continue;
+            };
+            let Ok(items) = serde_json::from_slice::<Vec<Snippet>>(&plain) else {
+                continue;
+            };
+            for snippet in items {
+                if st.snippets.merge(snippet).unwrap_or(false) {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let _ = app.emit("snippetsChanged", json!({}));
+            let _ = app.emit("clipHistory", json!({}));
+        }
+    });
+}
+
 async fn handle_frame(
     app: &AppHandle,
     client: &CloudClient,
@@ -309,6 +404,7 @@ async fn handle_frame(
             set_error(None);
             log("[cloud] relay connected");
             let _ = app.emit("cloud", json!({"connected": true}));
+            pull_snippets(app.clone());
         }
         Some("push") => {
             let data = v["data"].clone();

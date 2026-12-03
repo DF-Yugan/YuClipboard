@@ -129,6 +129,7 @@ async fn run() -> anyhow::Result<()> {
         .route("/history/clear", post(api::history_clear))
         .route("/settings", get(api::settings_get).post(api::settings_set))
         .route("/devices", get(api::devices))
+        .route("/snippet-envelopes", get(api::snippet_envelope_get).post(api::snippet_envelope_put))
         .route("/mail/test", post(api::mail_test))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

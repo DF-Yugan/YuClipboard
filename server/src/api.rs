@@ -518,6 +518,64 @@ pub async fn devices(State(state): State<AppState>) -> Response {
 }
 
 #[derive(Deserialize)]
+pub struct SnippetEnvelopeBody {
+    pub recipient: String,
+    pub sender_peer: String,
+    pub nonce: String,
+    pub ciphertext: String,
+}
+
+#[derive(Deserialize)]
+pub struct SnippetEnvelopeQuery {
+    pub recipient: String,
+}
+
+pub async fn snippet_envelope_put(
+    State(state): State<AppState>,
+    Extension(DeviceId(from)): Extension<DeviceId>,
+    Json(body): Json<SnippetEnvelopeBody>,
+) -> Response {
+    if body.recipient.is_empty()
+        || body.recipient.len() > 160
+        || body.sender_peer.is_empty()
+        || body.sender_peer.len() > 160
+        || body.nonce.len() > 128
+        || body.ciphertext.len() > 8 * 1024 * 1024
+    {
+        return api_error(StatusCode::BAD_REQUEST, "bad_envelope", "invalid envelope");
+    }
+    match state.store.put_snippet_envelope(
+        &body.recipient,
+        &body.sender_peer,
+        &from,
+        &body.nonce,
+        &body.ciphertext,
+    ) {
+        Ok(()) => ok(json!({"stored": true})),
+        Err(e) => {
+            tracing::error!(error = %e, "store snippet envelope failed");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error")
+        }
+    }
+}
+
+pub async fn snippet_envelope_get(
+    State(state): State<AppState>,
+    Query(q): Query<SnippetEnvelopeQuery>,
+) -> Response {
+    if q.recipient.is_empty() || q.recipient.len() > 160 {
+        return api_error(StatusCode::BAD_REQUEST, "bad_envelope", "invalid recipient");
+    }
+    match state.store.snippet_envelopes(&q.recipient) {
+        Ok(items) => ok(json!({"items": items})),
+        Err(e) => {
+            tracing::error!(error = %e, "read snippet envelopes failed");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error")
+        }
+    }
+}
+
+#[derive(Deserialize)]
 pub struct UpdateQuery {
     pub platform: Option<String>,
 }

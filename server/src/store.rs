@@ -92,6 +92,16 @@ impl Store {
               k TEXT PRIMARY KEY,
               v TEXT
             );
+            CREATE TABLE IF NOT EXISTS snippet_envelopes (
+              recipient TEXT NOT NULL,
+              sender_peer TEXT NOT NULL,
+              sender_device TEXT NOT NULL,
+              nonce TEXT NOT NULL,
+              ciphertext TEXT NOT NULL,
+              updated_at INTEGER NOT NULL,
+              PRIMARY KEY (recipient, sender_peer)
+            );
+            CREATE INDEX IF NOT EXISTS idx_snippet_recipient ON snippet_envelopes(recipient);
             "#,
         )?;
         let has_qid: bool = conn
@@ -181,6 +191,46 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    pub fn put_snippet_envelope(
+        &self,
+        recipient: &str,
+        sender_peer: &str,
+        sender_device: &str,
+        nonce: &str,
+        ciphertext: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute(
+            "INSERT INTO snippet_envelopes(recipient,sender_peer,sender_device,nonce,ciphertext,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(recipient,sender_peer) DO UPDATE SET
+               sender_device=excluded.sender_device,
+               nonce=excluded.nonce,
+               ciphertext=excluded.ciphertext,
+               updated_at=excluded.updated_at",
+            params![recipient, sender_peer, sender_device, nonce, ciphertext, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    pub fn snippet_envelopes(&self, recipient: &str) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn.lock().expect("store poisoned");
+        let mut stmt = conn.prepare(
+            "SELECT sender_peer,sender_device,nonce,ciphertext,updated_at
+             FROM snippet_envelopes WHERE recipient=?1 ORDER BY sender_peer",
+        )?;
+        let rows = stmt.query_map(params![recipient], |r| {
+            Ok(serde_json::json!({
+                "senderPeer": r.get::<_, String>(0)?,
+                "senderDevice": r.get::<_, String>(1)?,
+                "nonce": r.get::<_, String>(2)?,
+                "ciphertext": r.get::<_, String>(3)?,
+                "updatedAt": r.get::<_, i64>(4)?,
+            }))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }
 
     pub fn notify_count(&self) -> Result<i64> {

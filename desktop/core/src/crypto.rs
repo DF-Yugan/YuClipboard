@@ -53,6 +53,43 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Encrypts one standalone blob with a fresh random nonce prepended to the ciphertext.
+pub fn seal_blob(key: &[u8; 32], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
+    let cipher = Aes256Gcm::new(key.into());
+    let nonce = random_bytes::<12>();
+    let encrypted = cipher
+        .encrypt(
+            &nonce.into(),
+            aes_gcm::aead::Payload {
+                msg: plaintext,
+                aad,
+            },
+        )
+        .expect("aes-gcm encrypt");
+    let mut out = Vec::with_capacity(12 + encrypted.len());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&encrypted);
+    out
+}
+
+pub fn open_blob(key: &[u8; 32], aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
+    if sealed.len() < 13 {
+        return Err(anyhow!("sealed blob too short"));
+    }
+    let cipher = Aes256Gcm::new(key.into());
+    let mut nonce = [0u8; 12];
+    nonce.copy_from_slice(&sealed[..12]);
+    cipher
+        .decrypt(
+            &nonce.into(),
+            aes_gcm::aead::Payload {
+                msg: &sealed[12..],
+                aad,
+            },
+        )
+        .map_err(|_| anyhow::Error::new(DecryptError))
+}
+
 pub struct Ecdh {
     secret: EphemeralSecret,
     pub public: [u8; 65],
@@ -179,6 +216,17 @@ mod tests {
         let mut tx2 = RecordCipher::new(&k);
         let old = tx2.seal(b"hello");
         assert!(rx.open(&old).is_err());
+    }
+
+    #[test]
+    fn standalone_blob_roundtrip_and_tamper_rejection() {
+        let key = [9u8; 32];
+        let sealed = seal_blob(&key, b"ysync/snippet", b"hello");
+        assert_eq!(open_blob(&key, b"ysync/snippet", &sealed).unwrap(), b"hello");
+        assert!(open_blob(&key, b"other", &sealed).is_err());
+        let mut bad = sealed;
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(open_blob(&key, b"ysync/snippet", &bad).is_err());
     }
 
     /// Fixed vectors shared with the Android implementation (see ProtocolVectorsTest.kt).

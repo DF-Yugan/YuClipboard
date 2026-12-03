@@ -14,6 +14,7 @@ mod quick_panel;
 mod send_queue;
 mod system;
 mod update;
+mod win_v_hook;
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -499,6 +500,7 @@ fn snippet_save(
         .save(id.as_deref(), &title, &text, pinned)
         .map_err(|error| error.to_string())?;
     st.engine.send_snippet(&snippet);
+    cloud_host::push_snippets(app.clone());
     notify_ui(&app, "snippetsChanged", json!({}));
     notify_ui(&app, "clipHistory", json!({}));
     Ok(snippet)
@@ -510,6 +512,7 @@ fn snippet_delete(app: AppHandle, st: St, id: String) -> Result<bool, String> {
     if removed {
         if let Some(snippet) = st.snippets.sync_snapshot().into_iter().find(|item| item.id == id) {
             st.engine.send_snippet(&snippet);
+            cloud_host::push_snippets(app.clone());
         }
         notify_ui(&app, "snippetsChanged", json!({}));
         notify_ui(&app, "clipHistory", json!({}));
@@ -711,6 +714,8 @@ fn set_settings(app: AppHandle, st: St, patch: Value) -> Result<(), String> {
         s.config.settings = serde_json::from_value(cur).map_err(|e| e.to_string())?;
         s.save().map_err(|e| e.to_string())
     })?;
+    let win_v = st.engine.with_store(|s| s.config.settings.win_v_takeover);
+    win_v_hook::set_enabled(&app, win_v);
     notify_ui(&app, "state", state_json(&st));
     Ok(())
 }
@@ -1086,6 +1091,7 @@ fn on_engine_event(app: &AppHandle, ev: Event) {
             log(&format!("[peer] connected {name} {addr} ({id})"));
             drain_send_queue(app, Some(id.clone()));
             st.engine.send_snippets_to(id, &st.snippets.sync_snapshot());
+            cloud_host::push_snippets(app.clone());
         }
         Event::PeerDisconnected { id } => {
             st.sends.requeue_peer(id);
@@ -1586,6 +1592,11 @@ fn main() {
                 quick_hotkey: Mutex::new(None),
             });
             build_tray(app)?;
+            let win_v = app
+                .state::<App>()
+                .engine
+                .with_store(|s| s.config.settings.win_v_takeover);
+            win_v_hook::set_enabled(app.handle(), win_v);
             if let Err(e) = register_hotkey(app.handle(), &app.state::<App>()) {
                 log(&format!("[hotkey] {e}"));
             }
