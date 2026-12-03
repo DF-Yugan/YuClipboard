@@ -18,6 +18,7 @@ object NotificationCapture {
     const val EXTRA_TITLE = "title"
     const val EXTRA_TEXT = "text"
     const val EXTRA_TIME = "ts"
+    const val EXTRA_SOURCE = "source"
     const val EXTRA_INTERNAL = "yuclip.internal"
 
     private const val NMS = "com.android.server.notification.NotificationManagerService"
@@ -44,7 +45,7 @@ object NotificationCapture {
                     if (idx < 0 || idx >= param.args.size) return
                     val n = param.args[idx] as? Notification ?: return
                     val pkg = param.args.firstOrNull { it is String } as? String ?: return
-                    capture(param.thisObject, pkg, n)
+                    capture(param.thisObject, pkg, n, "system_server")
                 }
             })
             installed = true
@@ -65,7 +66,7 @@ object NotificationCapture {
                     val sbn = param.args.firstOrNull { it is android.service.notification.StatusBarNotification }
                         as? android.service.notification.StatusBarNotification ?: return
                     val ctx = SystemUiEngine.appContext ?: return
-                    capture(ctx, sbn.packageName, sbn.notification ?: return)
+                    capture(ctx, sbn.packageName, sbn.notification ?: return, "systemui")
                 }
             })
             systemUiInstalled = true
@@ -75,7 +76,7 @@ object NotificationCapture {
         }
     }
 
-    private fun capture(nmsOrContext: Any, pkg: String, n: Notification) {
+    private fun capture(nmsOrContext: Any, pkg: String, n: Notification, source: String) {
         if (pkg == SYSTEM_UI || pkg == "android") return
         if (n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE or Notification.FLAG_GROUP_SUMMARY) != 0) return
         val extras = n.extras ?: return
@@ -103,6 +104,7 @@ object NotificationCapture {
             .putExtra(EXTRA_TITLE, title.take(200))
             .putExtra(EXTRA_TEXT, text.take(2000))
             .putExtra(EXTRA_TIME, System.currentTimeMillis())
+            .putExtra(EXTRA_SOURCE, source)
         sendAsSystem(ctx, i)
     }
 

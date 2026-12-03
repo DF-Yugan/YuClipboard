@@ -34,10 +34,24 @@
 
 ### LSPosed 模块（A 档）
 
-- 作用域：`com.android.systemui`。
-- 只做四件事：注册监听、去重、回环抑制、通过 LocalSocket 投递。
-- 不承载网络、不解析配置、不做 UI；异常只记日志，绝不抛出。
-- 配置从 App 的 SharedPreferences 只读取必要项（开关、敏感内容策略）。
+- 常驻主引擎作用域：`com.android.systemui`。负责剪贴板事件、图片/文件落盘、设备控制、
+  通知监听兜底和同步引擎生命周期。
+- 通知增强作用域：`system` / `system_server`。只 Hook
+  `NotificationManagerService.enqueueNotificationInternal`，把通知转发给 SystemUI。
+- 短信增强作用域：`com.android.providers.telephony`。只 Hook 短信 Provider 的 `insert`，
+  把新收件箱行转发给 SystemUI。
+- 附加 Hook 不运行同步引擎、不访问网络、不落业务数据，也不修改短信 Provider 的内容。
+- 所有系统事件最终进入 SystemUI 引擎统一去重；异常只记日志，不向宿主进程抛出。
+
+| 作用域 | 对应的用户功能 | 是否必需 |
+|---|---|---|
+| `com.android.systemui` | App 关闭后同步、剪贴板读写、图片相册、文件接收、手机控制 | 是，核心 |
+| `system` / `system_server` | 不依赖 App 的通知和 5G 消息验证码捕获 | 是，通知可靠性 |
+| `com.android.providers.telephony` | 不依赖 App 常驻的短信和验证码捕获 | 是，短信可靠性 |
+
+通知同时存在 system_server 与 SystemUI 两条捕获路径，用于覆盖 Android 版本和 ROM 差异。
+两条路径都进入 SystemUI 引擎去重，转发消息带来源标记，真机日志可区分
+`system_server` 和 `systemui`；某一路径失效时另一条仍可工作。
 
 ### Shizuku 用户服务（B 档）
 

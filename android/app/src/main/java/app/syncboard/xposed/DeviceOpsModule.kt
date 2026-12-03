@@ -34,6 +34,9 @@ object DeviceOpsModule {
 
     private var registered = false
 
+    /** Execute a phone-control request directly when the engine already runs in SystemUI. */
+    fun execute(ctx: Context, req: JSONObject): JSONObject = run(ctx, req)
+
     fun register(ctx: Context) {
         if (registered) return
         registered = true

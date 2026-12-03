@@ -6,6 +6,7 @@ use crate::crypto::{self, Ecdh, RecordCipher};
 use crate::frame::{read_plain, write_plain, Message, SecureReader, SecureWriter, CHUNK_SIZE};
 use crate::pcfs::{self, FsHost};
 use crate::store::{Peer, Store};
+use crate::snippets::Snippet;
 use crate::client::{self, Identity};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
@@ -58,6 +59,8 @@ pub enum Event {
     PairFailed { reason: String },
     #[serde(skip)]
     Clip { from: String, content: ClipContent },
+    #[serde(skip)]
+    SnippetSync { from: String, snippet: Snippet },
     FileProgress { id: String, name: String, done: u64, total: u64, incoming: bool },
     FileDone { id: String, name: String, path: Option<String>, incoming: bool },
     FileFailed { id: String, name: String, reason: String },
@@ -83,6 +86,7 @@ pub enum Event {
 struct Session {
     gen: u64,
     name: String,
+    platform: String,
     addr: SocketAddr,
     tx: mpsc::Sender<Message>,
     /// A file-manager app (TwinFile), not the SyncBoard phone service: no clipboard.
@@ -402,6 +406,54 @@ impl Engine {
                     }
                 }
             });
+        }
+    }
+
+    /// Sends one snippet change to every connected Windows peer.
+    pub fn send_snippet(&self, snippet: &Snippet) {
+        let targets = self
+            .sessions
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|session| !session.files_only && session.platform == "windows")
+            .map(|session| session.tx.clone())
+            .collect::<Vec<_>>();
+        for tx in targets {
+            queue_snippet(tx, snippet.clone());
+        }
+    }
+
+    /// Sends the full snippet state, including tombstones, to one reconnected PC.
+    pub fn send_snippets_to(&self, peer: &str, snippets: &[Snippet]) {
+        let target = self
+            .sessions
+            .lock()
+            .unwrap()
+            .get(peer)
+            .filter(|session| !session.files_only && session.platform == "windows")
+            .map(|session| session.tx.clone());
+        if let Some(tx) = target {
+            for snippet in snippets {
+                queue_snippet(tx.clone(), snippet.clone());
+            }
+        }
+    }
+
+    /// Propagates a merged change to other PCs without bouncing it back to its source.
+    pub fn send_snippet_except(&self, snippet: &Snippet, source: &str) {
+        let targets = self
+            .sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(id, session)| {
+                id.as_str() != source && !session.files_only && session.platform == "windows"
+            })
+            .map(|(_, session)| session.tx.clone())
+            .collect::<Vec<_>>();
+        for tx in targets {
+            queue_snippet(tx, snippet.clone());
         }
     }
 
@@ -807,7 +859,14 @@ impl Engine {
         let gen = self.next.fetch_add(1, Ordering::Relaxed);
         self.sessions.lock().unwrap().insert(
             peer_id.clone(),
-            Session { gen, name: peer.display_name().to_string(), addr, tx: tx.clone(), files_only: peer.app.is_some() },
+            Session {
+                gen,
+                name: peer.display_name().to_string(),
+                platform: peer.platform.clone(),
+                addr,
+                tx: tx.clone(),
+                files_only: peer.app.is_some(),
+            },
         );
         {
             let mut s = self.store.lock().unwrap();
@@ -913,6 +972,16 @@ impl Engine {
                 if remember(seen, &id) && m.body.len() <= MAX_TEXT {
                     let text = String::from_utf8_lossy(&m.body).into_owned();
                     self.emit(Event::Clip { from: peer.into(), content: ClipContent::Text(text) });
+                }
+            }
+            "snippet.sync" => {
+                if let Some(snippet) = m
+                    .header
+                    .get("snippet")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<Snippet>(value).ok())
+                {
+                    self.emit(Event::SnippetSync { from: peer.into(), snippet });
                 }
             }
             "clip.image" => {
@@ -1204,6 +1273,13 @@ impl Engine {
             Err(e) => self.emit(Event::FileFailed { id, name: out.name, reason: e.to_string() }),
         }
     }
+}
+
+fn queue_snippet(tx: mpsc::Sender<Message>, snippet: Snippet) {
+    tokio::spawn(async move {
+        let message = Message::new(json!({"t":"snippet.sync","snippet":snippet}));
+        let _ = tx.send(message).await;
+    });
 }
 
 /// Returns false if `id` was already seen recently.

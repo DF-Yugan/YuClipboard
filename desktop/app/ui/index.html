@@ -135,10 +135,15 @@
         </section>
 
         <section class="page" data-page="clipboard" hidden>
+          <section>
+            <div class="section-head"><div><h2>常用片段</h2><p>账号、手机号、邮箱等固定内容置顶在快捷面板，不占普通历史。</p></div><button class="btn small" id="snippetAdd">新建片段</button></div>
+            <div id="snippets" class="snippet-list"></div>
+            <p class="fine">支持 <code>{{date}}</code>、<code>{{time}}</code>、<code>{{datetime}}</code>、<code>{{year}}</code>、<code>{{month}}</code>、<code>{{day}}</code> 和 <code>{{weekday}}</code> 日期变量。</p>
+          </section>
           <section id="historySection" hidden>
             <div class="section-head"><div><h2>剪贴板历史</h2><p>点按任意一条即可重新复制到电脑和手机。</p></div><button class="link" id="historyClear">清空</button></div>
             <div id="history" class="group"></div>
-            <p class="fine">只保存在内存里，退出 YSync 即清空。</p>
+            <p class="fine">本机保留最近 30 条、最长 1 天；图片只显示缩略图，原图按 1 天期限清理。</p>
           </section>
           <section>
             <div class="section-head"><div><h2>同步内容</h2><p>控制电脑与其他设备之间自动同步的内容。</p></div></div>
@@ -221,7 +226,8 @@
         <label class="row"><span>开机自动启动</span><span class="switch"><input type="checkbox" id="autostart" /><i></i></span></label>
         <label class="row"><span>右键「发送到」菜单</span><span class="switch"><input type="checkbox" id="sendto" /><i></i></span></label>
         <label class="row"><span>允许已配对设备浏览这台电脑的文件<small>打开后，配对过的 TwinFile 可以浏览、复制、改名和删除这台电脑上的文件（删除进回收站）</small></span><span class="switch"><input type="checkbox" data-setting="allow_remote_browse" /><i></i></span></label>
-        <div class="row"><span>呼出/收起面板<small id="hotkeyHint">按一次显示，再按一次收进托盘</small></span><button class="btn small" id="hotkeyBtn">更改</button></div>
+        <div class="row"><span>呼出完整窗口<small id="hotkeyHint">按一次显示，再按一次收进托盘</small></span><button class="btn small" id="hotkeyBtn">更改</button></div>
+        <div class="row"><span>呼出剪贴板快捷键面板<small id="quickHotkeyHint">快速搜索、粘贴最近记录</small></span><button class="btn small" id="quickHotkeyBtn">更改</button></div>
         <div class="row"><span>版本<small id="versionInfo"></small></span><button class="btn small" id="updateBtn">检查更新</button></div>
         <div class="bar update-bar" id="updateBar" hidden><i></i></div>
       </div>
@@ -392,7 +398,7 @@
 
   <div class="sheet-backdrop" id="hotkeySheet" hidden>
     <form class="sheet" id="hotkeyForm">
-      <h3>呼出面板的快捷键</h3>
+      <h3 id="hotkeyTitle">呼出完整窗口的快捷键</h3>
       <input class="field" id="hotkeyInput" readonly placeholder="按下组合键，例如 Alt+C" spellcheck="false" autocomplete="off" />
       <p class="fine" id="hotkeyHint2" style="margin-bottom: 18px">至少包含 Ctrl / Alt / Shift 中的一个；清空后不再使用快捷键。</p>
       <div class="sheet-actions">
@@ -402,8 +408,25 @@
     </form>
   </div>
 
+  <div class="sheet-backdrop" id="snippetSheet" hidden>
+    <form class="sheet" id="snippetForm">
+      <h3 id="snippetSheetTitle">新建常用片段</h3>
+      <input class="field" id="snippetTitle" maxlength="80" placeholder="名称，例如 工作邮箱" autocomplete="off" />
+      <textarea class="field snippet-text" id="snippetText" maxlength="20000" placeholder="内容，可使用 {{date}} 等日期变量" spellcheck="false"></textarea>
+      <label class="row snippet-pin-row"><span>置顶到快捷面板<small>置顶片段始终排在普通历史记录之前</small></span><span class="switch"><input type="checkbox" id="snippetPinned" /><i></i></span></label>
+      <p class="fine" id="snippetHint">内容只保存在这台电脑，后续会通过加密连接同步到你自己的其他电脑。</p>
+      <div class="sheet-actions snippet-actions">
+        <button type="button" class="link danger" id="snippetDelete" hidden>删除</button>
+        <span></span>
+        <button type="button" class="btn" id="snippetCancel">取消</button>
+        <button type="submit" class="btn ink">保存</button>
+      </div>
+    </form>
+  </div>
+
   <div class="drop" id="drop" hidden><div>松开即可发送到其他设备</div></div>
   <div class="toasts" id="toasts"></div>
+  <script src="snippets.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

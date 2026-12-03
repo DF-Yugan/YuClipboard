@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="system">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>YSync Quick</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="shell.css" />
+  <link rel="stylesheet" href="quick.css" />
+</head>
+<body class="quick-body">
+  <div class="quick-titlebar" data-tauri-drag-region>
+    <img src="logo.png" alt="" />
+    <b>YSync</b>
+    <span>Quick</span>
+    <i></i>
+    <button id="quickClose" title="关闭">×</button>
+  </div>
+  <div class="quick-search-wrap">
+    <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg>
+    <input id="quickSearch" autofocus autocomplete="off" spellcheck="false" placeholder="搜索剪贴板历史" />
+    <kbd>Esc</kbd>
+  </div>
+  <div class="quick-status" id="quickStatus">等待剪贴板历史…</div>
+  <main class="quick-list" id="quickList"></main>
+  <footer class="quick-foot">
+    <span><kbd>↑↓</kbd> 选择</span>
+    <span><kbd>Enter</kbd> 粘贴</span>
+    <span><kbd>Shift+Enter</kbd> 只复制</span>
+    <span><kbd>Ctrl+1…9</kbd> 快速粘贴</span>
+  </footer>
+  <script src="snippets.js"></script>
+  <script src="quick.js"></script>
+</body>
+</html>

@@ -13,6 +13,7 @@ import app.syncboard.proto.readPlain
 import app.syncboard.proto.toHex
 import app.syncboard.proto.writeChunk
 import app.syncboard.proto.writePlain
+import app.syncboard.xposed.DeviceOpsModule
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -1260,12 +1261,16 @@ class Engine(
             fsPool.execute {
                 val reply = try {
                     if (DeviceOps.handles(m.str("op"))) {
-                        val ctx = ShellContext.init()
+                        val ctx = appContext ?: ShellContext.init()
                         // Status, media keys, lock and links are done inside SystemUI by the
                         // LSPosed module (the app is not allowed to); ring stays here because
                         // a TONE on the alarm stream works from any app.
-                        val res = if (m.str("op") == "ring") DeviceOps.run(m.header, ctx)
-                        else runCatching { DeviceClient.run(ctx, m.header) }.getOrElse { DeviceOps.run(m.header, ctx) }
+                        val res = when {
+                            m.str("op") == "ring" -> DeviceOps.run(m.header, ctx)
+                            systemSide -> DeviceOpsModule.execute(ctx, m.header)
+                            else -> runCatching { DeviceClient.run(ctx, m.header) }
+                                .getOrElse { DeviceOps.run(m.header, ctx) }
+                        }
                         Message(res.put("t", "fs.res").put("rid", rid))
                     } else {
                         FileOps.run(m.header).let { r -> Message(r.header.put("t", "fs.res").put("rid", rid), r.body) }

@@ -107,6 +107,7 @@ object SystemUiEngine {
                         val title = i.getStringExtra(NotificationCapture.EXTRA_TITLE).orEmpty()
                         val text = i.getStringExtra(NotificationCapture.EXTRA_TEXT).orEmpty()
                         if (pkg.isBlank() || title.isBlank() && text.isBlank()) return
+                        log("notification captured via ${i.getStringExtra(NotificationCapture.EXTRA_SOURCE) ?: "unknown"}: $pkg")
                         engine?.onNotification(
                             JSONObject()
                                 .put("pkg", pkg)

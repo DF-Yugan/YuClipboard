@@ -29,6 +29,9 @@ const audioPointerLocks = new Map();
 const audioKeyboardLocks = new Map();
 const audioFocusLocks = new Map();
 let historyFingerprint = "";
+let snippetItems = [];
+let snippetFingerprint = "\u0000";
+let snippetEditing = null;
 let cloudRefreshPromise = null;
 let cloudRefreshQueued = false;
 let cloudServerRefreshAt = 0;
@@ -182,6 +185,9 @@ function render() {
   $("hotkeyHint").textContent = s.settings.hotkey
     ? `当前 ${s.settings.hotkey} · 按一次显示，再按一次收进托盘`
     : "未设置 · 按一次显示，再按一次收进托盘";
+  $("quickHotkeyHint").textContent = s.settings.quick_hotkey
+    ? `当前 ${s.settings.quick_hotkey} · 搜索、复制并粘贴最近记录`
+    : "未设置 · 无法从其他应用快速呼出";
   document.querySelectorAll("[data-mirror-opt]").forEach((el) => el.classList.toggle("on", (s.settings.mirror_quality || "smooth") === el.dataset.mirrorOpt));
   $("ips").textContent = s.ips.join(" 或 ") || "（未检测到局域网地址）";
 
@@ -678,7 +684,10 @@ async function refreshPhoneStatus() {
 
 function phoneCmd(op, args) {
   if (!phoneStatus?.id) return Promise.reject();
-  return call("phone_fs", { peer: phoneStatus.id, op, args });
+  return call("phone_fs", { peer: phoneStatus.id, op, args }).catch((e) => {
+    toast(String(e), "error");
+    throw e;
+  });
 }
 
 $("phonePanel").addEventListener("click", async (e) => {
@@ -713,7 +722,14 @@ $("phonePanel").addEventListener("click", async (e) => {
       .catch((e) => toast(String(e)));
     return;
   }
-  phoneCmd("media", { action: a }).catch(() => {});
+  b.disabled = true;
+  phoneCmd("media", { action: a })
+    .then((r) => {
+      if (r && r.volume != null) toast(`手机媒体音量 ${r.volume}/${r.max}`);
+      else if (a === "lock") toast("已锁定手机");
+    })
+    .catch(() => {})
+    .finally(() => (b.disabled = false));
 });
 
 $("linkForm").onsubmit = async (e) => {
@@ -741,7 +757,7 @@ function fmtAgo(ms) {
 }
 async function refreshHistory() {
   const items = await invoke("clip_history").catch(() => []);
-  const fingerprint = `${historyAll ? "all" : "short"}\u001f${items.map((h) => `${h.text}\u001f${h.from}\u001f${h.at}`).join("\u001e")}`;
+  const fingerprint = `${historyAll ? "all" : "short"}\u001f${items.map((h) => `${h.id}\u001f${h.kind}\u001f${h.text}\u001f${h.thumb?.length || 0}\u001f${h.from}\u001f${h.at}`).join("\u001e")}`;
   if (fingerprint === historyFingerprint) return;
   historyFingerprint = fingerprint;
   $("historySection").hidden = !items.length;
@@ -749,11 +765,11 @@ async function refreshHistory() {
   $("navClipBadge").textContent = String(items.length);
   const shown = historyAll ? items : items.slice(0, 5);
   $("history").innerHTML =
-    shown.map((h, i) => `<div class="h-item" data-i="${i}" title="点击复制"><div class="h-text">${esc(h.text)}</div><div class="h-meta">${h.from === "phone" ? "手机" : "电脑"}<br>${fmtAgo(h.at)}</div></div>`).join("") +
+    shown.map((h, i) => `<div class="h-item" data-i="${i}" title="点击复制">${h.kind === "image" ? `<img class="h-thumb" src="${h.thumb || ""}" alt="">` : ""}<div class="h-text">${esc(h.kind === "image" ? "图片" : h.text)}</div><div class="h-meta">${h.from === "phone" ? "手机" : "电脑"}<br>${fmtAgo(h.at)}</div></div>`).join("") +
     (items.length > 5 ? `<button class="h-more" id="historyMore">${historyAll ? "收起" : `显示全部 ${items.length} 条`}</button>` : "");
   $("history").querySelectorAll(".h-item").forEach((el) => {
     el.onclick = async () => {
-      await call("clip_recopy", { text: shown[+el.dataset.i].text });
+      await call("clip_recopy_id", { id: shown[+el.dataset.i].id });
       toast("已复制到电脑和手机");
       refreshHistory();
     };
@@ -761,6 +777,94 @@ async function refreshHistory() {
   const more = $("historyMore");
   if (more) more.onclick = () => ((historyAll = !historyAll), refreshHistory());
 }
+
+function renderSnippets() {
+  const box = $("snippets");
+  if (!snippetItems.length) {
+    box.innerHTML = `<div class="empty">还没有常用片段。把账号、手机号或固定回复保存到这里，快捷面板会置顶显示。</div>`;
+    return;
+  }
+  box.innerHTML = snippetItems
+    .map(
+      (item, index) => `<article class="snippet-card${item.pinned ? " pinned" : ""}" data-i="${index}" title="点击复制">
+        <div class="snippet-card-head"><b>${esc(item.title)}</b>${item.pinned ? `<span class="snippet-pin">置顶</span>` : ""}</div>
+        <div class="snippet-preview">${esc(item.text.replace(/\s+/g, " ").slice(0, 220))}</div>
+        <div class="snippet-card-foot"><span>${fmtAgo(item.updated_at)}</span><span class="row-btns"><button class="link" data-snippet-action="edit">编辑</button></span></div>
+      </article>`
+    )
+    .join("");
+}
+
+async function refreshSnippets() {
+  const items = await invoke("snippet_list").catch(() => []);
+  const fingerprint = items.map((item) => `${item.id}\u001f${item.version}\u001f${item.pinned}\u001f${item.updated_at}`).join("\u001e");
+  if (fingerprint === snippetFingerprint) return;
+  snippetFingerprint = fingerprint;
+  snippetItems = items;
+  renderSnippets();
+}
+
+function openSnippetEditor(item = null) {
+  snippetEditing = item;
+  $("snippetSheetTitle").textContent = item ? "编辑常用片段" : "新建常用片段";
+  $("snippetTitle").value = item?.title || "";
+  $("snippetText").value = item?.text || "";
+  $("snippetPinned").checked = !!item?.pinned;
+  $("snippetDelete").hidden = !item;
+  $("snippetSheet").hidden = false;
+  setTimeout(() => (item ? $("snippetText") : $("snippetTitle")).focus(), 30);
+}
+
+function closeSnippetEditor() {
+  $("snippetSheet").hidden = true;
+  snippetEditing = null;
+}
+
+$("snippetAdd").onclick = () => openSnippetEditor();
+$("snippets").onclick = async (event) => {
+  const card = event.target.closest(".snippet-card");
+  if (!card) return;
+  const item = snippetItems[Number(card.dataset.i)];
+  if (!item) return;
+  if (event.target.closest('[data-snippet-action="edit"]')) {
+    openSnippetEditor(item);
+    return;
+  }
+  await call("snippet_activate", { id: item.id, text: window.YSyncSnippets.render(item.text) });
+  toast("已复制到电脑和手机");
+  refreshHistory();
+};
+$("snippetForm").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    await call("snippet_save", {
+      id: snippetEditing?.id || null,
+      title: $("snippetTitle").value,
+      text: $("snippetText").value,
+      pinned: $("snippetPinned").checked,
+    });
+    closeSnippetEditor();
+    await refreshSnippets();
+    toast("常用片段已保存");
+  } catch (error) {
+    $("snippetHint").textContent = String(error);
+  }
+};
+$("snippetDelete").onclick = async () => {
+  if (!snippetEditing || !confirm(`删除「${snippetEditing.title}」？`)) return;
+  try {
+    await call("snippet_delete", { id: snippetEditing.id });
+    closeSnippetEditor();
+    await refreshSnippets();
+    toast("已删除常用片段");
+  } catch (error) {
+    $("snippetHint").textContent = String(error);
+  }
+};
+$("snippetCancel").onclick = closeSnippetEditor;
+$("snippetSheet").onclick = (event) => {
+  if (event.target.id === "snippetSheet") closeSnippetEditor();
+};
 // Keeps transfers still running.
 $("transfersClear").onclick = async () => {
   await call("transfers_clear");
@@ -833,10 +937,15 @@ function comboFromEvent(e) {
   if (!key || !mods.length) return "";
   return mods.concat(key).join("+");
 }
-$("hotkeyBtn").onclick = () => {
-  $("hotkeyInput").value = (state && state.settings.hotkey) || "";
+let hotkeyTarget = "main";
+function openHotkeyEditor(target) {
+  hotkeyTarget = target;
+  $("hotkeyTitle").textContent = target === "quick" ? "呼出快捷面板的快捷键" : "呼出完整窗口的快捷键";
+  $("hotkeyInput").value = (state && state.settings[target === "quick" ? "quick_hotkey" : "hotkey"]) || "";
   $("hotkeySheet").hidden = false;
-};
+}
+$("hotkeyBtn").onclick = () => openHotkeyEditor("main");
+$("quickHotkeyBtn").onclick = () => openHotkeyEditor("quick");
 window.addEventListener(
   "keydown",
   (e) => {
@@ -861,7 +970,7 @@ $("hotkeyForm").onsubmit = async (e) => {
   e.preventDefault();
   const v = $("hotkeyInput").value.trim();
   try {
-    await call("set_hotkey", { hotkey: v });
+    await call(hotkeyTarget === "quick" ? "set_quick_hotkey" : "set_hotkey", { hotkey: v });
     $("hotkeySheet").hidden = true;
     toast(v ? `快捷键已改为 ${v}` : "已关闭快捷键");
   } catch (err) {
@@ -1300,6 +1409,7 @@ listen("audioState", (e) => {
   if (acceptAudioSnapshot(next) && audioStatusPromise) audioStatusQueued = true;
 });
 listen("clipHistory", () => refreshHistory()).catch(() => {});
+listen("snippetsChanged", () => refreshSnippets()).catch(() => {});
 
 // Only while this window exists (it is destroyed in light mode): no background polling.
 refreshCloud(true);
@@ -1309,7 +1419,9 @@ listen("cloud", (e) => {
 listen("cloud-clip", () => toast("验证码已复制到剪贴板"));
 statusTimer = setInterval(() => document.visibilityState === "visible" && refreshPhoneStatus(), 30000);
 window.addEventListener("focus", () => {
+  refreshSnippets();
   refreshHistory();
   refreshPhoneStatus();
 });
+refreshSnippets();
 refreshHistory();

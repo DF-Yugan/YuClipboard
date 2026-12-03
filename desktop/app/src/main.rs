@@ -9,6 +9,7 @@ mod lan_host;
 mod notify;
 mod osfiles;
 mod pcfs_host;
+mod quick_panel;
 mod send_queue;
 mod system;
 mod update;
@@ -19,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use syncboard_core::snippets::{Snippet, SnippetStore};
 use syncboard_core::sync::ClipSync;
 use syncboard_core::{Engine, Event, PORT};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -36,6 +38,7 @@ const WIFI_QR_TTL: Duration = Duration::from_secs(30 * 60);
 struct App {
     engine: Arc<Engine>,
     sync: Arc<ClipSync>,
+    snippets: Arc<SnippetStore>,
     sends: Arc<send_queue::SendQueue>,
     /// Recent transfers and pending pair requests, kept so a recreated window can show them.
     transfers: Mutex<Vec<Value>>,
@@ -55,6 +58,8 @@ struct App {
     queue: files::Queue,
     /// The registered global shortcut that shows/hides the panel.
     hotkey: Mutex<Option<Shortcut>>,
+    /// The registered global shortcut that opens the compact clipboard panel.
+    quick_hotkey: Mutex<Option<Shortcut>>,
 }
 
 type St<'a> = tauri::State<'a, App>;
@@ -152,14 +157,24 @@ fn register_hotkey(app: &AppHandle, st: &App) -> Result<(), String> {
     if let Some(old) = st.hotkey.lock().unwrap().take() {
         let _ = gs.unregister(old);
     }
-    let spec = st.engine.with_store(|s| s.config.settings.hotkey.clone());
-    let spec = spec.trim().to_string();
-    if spec.is_empty() {
-        return Ok(());
+    if let Some(old) = st.quick_hotkey.lock().unwrap().take() {
+        let _ = gs.unregister(old);
     }
-    let sc = hotkey_shortcut(&spec).ok_or_else(|| format!("无法识别快捷键：{spec}"))?;
-    gs.register(sc).map_err(|e| format!("{spec} 注册失败（可能已被其他程序占用）：{e}"))?;
-    *st.hotkey.lock().unwrap() = Some(sc);
+    let (main_spec, quick_spec) = st.engine.with_store(|s| {
+        (
+            s.config.settings.hotkey.trim().to_string(),
+            s.config.settings.quick_hotkey.trim().to_string(),
+        )
+    });
+    for (spec, slot) in [(&main_spec, &st.hotkey), (&quick_spec, &st.quick_hotkey)] {
+        if spec.is_empty() {
+            continue;
+        }
+        let shortcut = hotkey_shortcut(spec).ok_or_else(|| format!("无法识别快捷键：{spec}"))?;
+        gs.register(shortcut)
+            .map_err(|e| format!("{spec} 注册失败（可能已被其他程序占用）：{e}"))?;
+        *slot.lock().unwrap() = Some(shortcut);
+    }
     Ok(())
 }
 
@@ -181,6 +196,31 @@ fn set_hotkey(app: AppHandle, st: St, hotkey: String) -> Result<(), String> {
     if let Err(e) = register_hotkey(&app, &st) {
         st.engine.with_store(|s| {
             s.config.settings.hotkey = prev;
+            let _ = s.save();
+        });
+        let _ = register_hotkey(&app, &st);
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn set_quick_hotkey(app: AppHandle, st: St, hotkey: String) -> Result<(), String> {
+    let hotkey = hotkey.trim().to_string();
+    if hotkey.is_empty() {
+        return Err("快捷键不能为空".into());
+    }
+    if hotkey_shortcut(&hotkey).is_none() {
+        return Err(format!("无法识别快捷键：{hotkey}"));
+    }
+    let prev = st.engine.with_store(|s| s.config.settings.quick_hotkey.clone());
+    st.engine.with_store(|s| {
+        s.config.settings.quick_hotkey = hotkey.clone();
+        let _ = s.save();
+    });
+    if let Err(e) = register_hotkey(&app, &st) {
+        st.engine.with_store(|s| {
+            s.config.settings.quick_hotkey = prev;
             let _ = s.save();
         });
         let _ = register_hotkey(&app, &st);
@@ -426,6 +466,99 @@ fn clip_history(st: St) -> Value {
 #[tauri::command]
 fn clip_recopy(st: St, text: String) {
     st.sync.recopy(text);
+}
+
+#[tauri::command]
+fn clip_recopy_id(st: St, id: u64) -> Result<(), String> {
+    if st.sync.recopy_id(id) {
+        Ok(())
+    } else {
+        Err("这条历史已经过期".into())
+    }
+}
+
+#[tauri::command]
+fn snippet_list(st: St) -> Vec<Snippet> {
+    st.snippets.list()
+}
+
+#[tauri::command]
+fn snippet_save(
+    app: AppHandle,
+    st: St,
+    id: Option<String>,
+    title: String,
+    text: String,
+    pinned: bool,
+) -> Result<Snippet, String> {
+    let snippet = st
+        .snippets
+        .save(id.as_deref(), &title, &text, pinned)
+        .map_err(|error| error.to_string())?;
+    st.engine.send_snippet(&snippet);
+    notify_ui(&app, "snippetsChanged", json!({}));
+    notify_ui(&app, "clipHistory", json!({}));
+    Ok(snippet)
+}
+
+#[tauri::command]
+fn snippet_delete(app: AppHandle, st: St, id: String) -> Result<bool, String> {
+    let removed = st.snippets.delete(&id).map_err(|error| error.to_string())?;
+    if removed {
+        if let Some(snippet) = st.snippets.sync_snapshot().into_iter().find(|item| item.id == id) {
+            st.engine.send_snippet(&snippet);
+        }
+        notify_ui(&app, "snippetsChanged", json!({}));
+        notify_ui(&app, "clipHistory", json!({}));
+    }
+    Ok(removed)
+}
+
+#[tauri::command]
+fn snippet_activate(st: St, id: String, text: String) -> Result<(), String> {
+    if st.snippets.get(&id).is_none() {
+        return Err("这个常用片段已经不存在".into());
+    }
+    st.sync.recopy(text);
+    Ok(())
+}
+
+#[tauri::command]
+fn quick_activate(app: AppHandle, st: St, id: u64, paste: bool) -> Result<(), String> {
+    if !st.sync.recopy_id(id) {
+        return Err("这条历史已经过期".into());
+    }
+    if paste {
+        quick_panel::paste_into_previous(&app);
+    } else {
+        quick_panel::dismiss_to_previous(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn quick_snippet_activate(
+    app: AppHandle,
+    st: St,
+    id: String,
+    text: String,
+    paste: bool,
+) -> Result<(), String> {
+    if st.snippets.get(&id).is_none() {
+        return Err("这个常用片段已经不存在".into());
+    }
+    st.sync.recopy(text);
+    if paste {
+        quick_panel::paste_into_previous(&app);
+    } else {
+        quick_panel::dismiss_to_previous(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn quick_hide(app: AppHandle) {
+    quick_panel::dismiss_to_previous(&app);
 }
 
 #[tauri::command]
@@ -907,6 +1040,7 @@ fn on_engine_event(app: &AppHandle, ev: Event) {
         Event::PeerConnected { id, name, addr } => {
             log(&format!("[peer] connected {name} {addr} ({id})"));
             drain_send_queue(app, Some(id.clone()));
+            st.engine.send_snippets_to(id, &st.snippets.sync_snapshot());
         }
         Event::PeerDisconnected { id } => {
             st.sends.requeue_peer(id);
@@ -984,6 +1118,17 @@ fn on_engine_event(app: &AppHandle, ev: Event) {
             }
         }
         Event::Sms { peer, from, body, code, source } => on_sms(app, peer, from.as_deref(), body.as_deref(), code.as_deref(), source.as_deref()),
+        Event::SnippetSync { from, snippet } => {
+            match st.snippets.merge(snippet.clone()) {
+                Ok(true) => {
+                    st.engine.send_snippet_except(snippet, from);
+                    notify_ui(app, "snippetsChanged", json!({}));
+                    notify_ui(app, "clipHistory", json!({}));
+                }
+                Ok(false) => {}
+                Err(error) => log(&format!("[snippet] merge failed: {error}")),
+            }
+        }
         Event::PairRequest { .. } => {
             st.pair_requests.lock().unwrap().push(v.clone());
             show_window(app);
@@ -1145,7 +1290,8 @@ fn handle_args(app: &AppHandle, args: &[String], first_launch: bool) {
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let h = app.handle();
-    let open = MenuItem::with_id(h, "open", "打开面板", true, None::<&str>)?;
+    let quick = MenuItem::with_id(h, "quick", "剪贴板快捷面板", true, None::<&str>)?;
+    let open = MenuItem::with_id(h, "open", "打开完整窗口", true, None::<&str>)?;
     let paused = CheckMenuItem::with_id(h, "pause", "暂停同步", true, false, None::<&str>)?;
     let p5 = MenuItem::with_id(h, "pause5", "暂停 5 分钟", true, None::<&str>)?;
     let p30 = MenuItem::with_id(h, "pause30", "暂停 30 分钟", true, None::<&str>)?;
@@ -1156,7 +1302,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let folder = MenuItem::with_id(h, "folder", "打开接收文件夹", true, None::<&str>)?;
     let quit = MenuItem::with_id(h, "quit", "退出", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(h);
-    let menu = Menu::with_items(h, &[&open, &sep()?, &pause_menu, &send, &files_item, &folder, &adb, &sep()?, &quit])?;
+    let menu = Menu::with_items(h, &[&quick, &open, &sep()?, &pause_menu, &send, &files_item, &folder, &adb, &sep()?, &quit])?;
     *app.state::<App>().pause_item.lock().unwrap() = Some(paused);
 
     TrayIconBuilder::with_id("main")
@@ -1167,6 +1313,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, e| {
             let st = app.state::<App>();
             match e.id().as_ref() {
+                "quick" => quick_panel::show(app),
                 "open" => show_window(app),
                 "pause" => {
                     let now = !st.sync.paused();
@@ -1234,6 +1381,12 @@ fn spawn_auto_adb(app: AppHandle) {
 }
 
 fn config_dir() -> PathBuf {
+    let args = std::env::args().collect::<Vec<_>>();
+    if let Some(index) = args.iter().position(|arg| arg == "--data") {
+        if let Some(path) = args.get(index + 1).filter(|path| !path.trim().is_empty()) {
+            return PathBuf::from(path);
+        }
+    }
     if let Some(p) = std::env::var_os("YUCLIP_DATA") {
         return PathBuf::from(p);
     }
@@ -1302,9 +1455,20 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        toggle_window(app);
+                        let quick = app
+                            .state::<App>()
+                            .quick_hotkey
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .is_some_and(|registered| registered == shortcut);
+                        if quick {
+                            quick_panel::show(app);
+                        } else {
+                            toggle_window(app);
+                        }
                     }
                 })
                 .build(),
@@ -1316,8 +1480,8 @@ fn main() {
             files::open_files, files::local_places, files::local_list, files::local_mkdir, files::local_rename,
             files::local_delete, files::local_open, files::local_reveal, files::local_paste, files::phone_fs,
             files::phone_list, files::phone_thumb, files::phone_open, files::queue_state, files::queue_add,
-            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
-            osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey, diagnostics_text,
+            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_recopy_id, snippet_list, snippet_save, snippet_delete, snippet_activate, quick_activate, quick_snippet_activate, quick_hide, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
+            osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey, set_quick_hotkey, diagnostics_text,
             cloud_host::cloud_status, cloud_host::cloud_enroll, cloud_host::cloud_set_enabled,
             cloud_host::cloud_update_prefs, cloud_host::cloud_server_settings, cloud_host::cloud_server_devices,
             cloud_host::cloud_history, cloud_host::cloud_history_clear, cloud_host::cloud_mail_test,
@@ -1335,6 +1499,10 @@ fn main() {
             notify::prepare();
             app.manage(osfiles::Staged::default());
             std::thread::spawn(osfiles::clean_old);
+            let snippets = Arc::new(
+                SnippetStore::open(&config_dir().join("snippets"))
+                    .map_err(|error| format!("无法读取常用片段：{error}"))?,
+            );
             let sends = Arc::new(send_queue::SendQueue::open(config_dir().join("send-queue.json")));
             let (engine, sync) = tauri::async_runtime::block_on(async {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1345,6 +1513,7 @@ fn main() {
                 let history_handle = handle.clone();
                 let sync = syncboard_core::sync::start(
                     engine.clone(),
+                    config_dir().join("clip-history"),
                     rx,
                     move |ev| on_engine_event(&h, ev),
                     move || notify_ui(&history_handle, "clipHistory", json!({})),
@@ -1356,6 +1525,7 @@ fn main() {
             app.manage(App {
                 engine,
                 sync,
+                snippets,
                 sends,
                 transfers: Mutex::new(Vec::new()),
                 pair_requests: Mutex::new(Vec::new()),
@@ -1366,6 +1536,7 @@ fn main() {
                 wifi_pairing: Mutex::new(None),
                 queue: files::Queue::default(),
                 hotkey: Mutex::new(None),
+                quick_hotkey: Mutex::new(None),
             });
             build_tray(app)?;
             if let Err(e) = register_hotkey(app.handle(), &app.state::<App>()) {
@@ -1411,7 +1582,14 @@ fn main() {
                 });
             }
         }
-        RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == MAIN || label == files::FILES => {
+        RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == quick_panel::QUICK => {
+            api.prevent_close();
+            quick_panel::hide(app);
+        }
+        RunEvent::WindowEvent { label, event: WindowEvent::Focused(false), .. } if label == quick_panel::QUICK => {
+            quick_panel::hide(app);
+        }
+        RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == MAIN || label == files::FILES || label == quick_panel::QUICK => {
             let app = app.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(2));

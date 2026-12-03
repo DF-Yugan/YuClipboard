@@ -38,13 +38,19 @@ async fn serve(dir: Option<PathBuf>) -> Result<()> {
     #[cfg(windows)]
     {
         let e2 = engine.clone();
-        let _sync = syncboard_core::sync::start(engine.clone(), rx, move |ev| {
-            println!("EVENT {}", serde_json::to_string(&ev).unwrap());
-            if let Event::PairRequest { req, code, .. } = ev {
-                println!("auto-accepting pairing code {code}");
-                e2.answer_pair(req, true);
-            }
-        }, || {});
+        let _sync = syncboard_core::sync::start(
+            engine.clone(),
+            dir.join("clip-history"),
+            rx,
+            move |ev| {
+                println!("EVENT {}", serde_json::to_string(&ev).unwrap());
+                if let Event::PairRequest { req, code, .. } = ev {
+                    println!("auto-accepting pairing code {code}");
+                    e2.answer_pair(req, true);
+                }
+            },
+            || {},
+        );
         // stdin: "send <peerId> <path>"
         let e3 = engine.clone();
         let rt = tokio::runtime::Handle::current();

@@ -1,0 +1,138 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const $ = (id) => document.getElementById(id);
+
+let historyItems = [];
+let snippetItems = [];
+let visibleItems = [];
+let selected = 0;
+let composing = false;
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function fmtAgo(ms) {
+  const seconds = Math.max(0, (Date.now() - ms) / 1000);
+  if (seconds < 60) return "刚刚";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  return `${Math.floor(seconds / 3600)} 小时前`;
+}
+
+function filterItems() {
+  const query = $("quickSearch").value.trim().toLowerCase();
+  const snippets = snippetItems.map((item) => ({
+    source: "snippet",
+    id: item.id,
+    kind: "snippet",
+    title: item.title,
+    text: item.text,
+    at: item.updated_at,
+    pinned: item.pinned,
+  }));
+  const history = historyItems.map((item) => ({ ...item, source: "history" }));
+  const allItems = snippets.concat(history);
+  visibleItems = query
+    ? allItems.filter((item) => `${item.title || ""} ${item.text} ${item.kind}`.toLowerCase().includes(query))
+    : allItems;
+  selected = Math.min(selected, Math.max(0, visibleItems.length - 1));
+  render();
+}
+
+function render() {
+  $("quickStatus").textContent = visibleItems.length
+    ? `${visibleItems.length} 条 · ${snippetItems.length ? `${snippetItems.length} 个常用 · ` : ""}${visibleItems.some((item) => item.kind === "image") ? "文字与图片" : "文字"}`
+    : "没有匹配的剪贴板记录";
+  const list = $("quickList");
+  if (!visibleItems.length) {
+    list.innerHTML = `<div class="quick-empty"><div><b>没有可用的剪贴板历史</b><br><small>在任意应用复制文字或图片后会出现在这里</small></div></div>`;
+    return;
+  }
+  list.innerHTML = visibleItems
+    .map((item, index) => {
+      const image = item.kind === "image";
+      const snippet = item.kind === "snippet";
+      const label = snippet ? item.title : image ? "图片" : item.text;
+      const preview = snippet ? window.YSyncSnippets.render(item.text).replace(/\s+/g, " ") : image ? "图片记录" : item.text.replace(/\s+/g, " ");
+      return `<button class="quick-item${index === selected ? " selected" : ""}${snippet && item.pinned ? " pinned" : ""}" data-index="${index}">
+        <span class="quick-kind${snippet ? " snippet" : ""}">${image && item.thumb ? `<img src="${item.thumb}" alt="">` : snippet ? "常用" : image ? "IMG" : "TXT"}</span>
+        <span class="quick-copy"><b>${esc(label)}</b><small>${esc(preview)}</small></span>
+        <span class="quick-meta">${snippet ? (item.pinned ? "置顶" : "常用") : item.from === "phone" ? "手机" : "电脑"} · ${fmtAgo(item.at)}</span>
+      </button>`;
+    })
+    .join("");
+  list.querySelectorAll(".quick-item").forEach((button) => {
+    button.onclick = (event) => {
+      const item = visibleItems[Number(button.dataset.index)];
+      if (item) activate(item, !event.shiftKey, event);
+    };
+  });
+  list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+}
+
+async function activate(item, paste, event) {
+  try {
+    if (item.source === "snippet") {
+      await invoke("quick_snippet_activate", {
+        id: item.id,
+        text: window.YSyncSnippets.render(item.text),
+        paste,
+      });
+    } else {
+      await invoke("quick_activate", { id: item.id, paste });
+    }
+    if (!paste && event) event.preventDefault();
+  } catch (error) {
+    $("quickStatus").textContent = String(error);
+  }
+}
+
+async function refresh() {
+  [snippetItems, historyItems] = await Promise.all([
+    invoke("snippet_list").catch(() => []),
+    invoke("clip_history").catch(() => []),
+  ]);
+  filterItems();
+}
+
+$("quickClose").onclick = () => invoke("quick_hide");
+$("quickSearch").addEventListener("compositionstart", () => (composing = true));
+$("quickSearch").addEventListener("compositionend", () => {
+  composing = false;
+  filterItems();
+});
+$("quickSearch").addEventListener("input", filterItems);
+window.addEventListener("keydown", (event) => {
+  if (composing || event.isComposing) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    invoke("quick_hide");
+    return;
+  }
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    if (!visibleItems.length) return;
+    selected = event.key === "ArrowDown"
+      ? (selected + 1) % visibleItems.length
+      : (selected - 1 + visibleItems.length) % visibleItems.length;
+    render();
+    return;
+  }
+  if (event.key === "Enter" && visibleItems[selected]) {
+    event.preventDefault();
+    activate(visibleItems[selected], !event.shiftKey, event);
+    return;
+  }
+  if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
+    const item = visibleItems[Number(event.key) - 1];
+    if (item) {
+      event.preventDefault();
+      activate(item, true, event);
+    }
+  }
+});
+document.addEventListener("contextmenu", (event) => event.preventDefault());
+listen("clipHistory", refresh).catch(() => {});
+listen("snippetsChanged", refresh).catch(() => {});
+refresh();
+setTimeout(() => $("quickSearch").focus(), 30);

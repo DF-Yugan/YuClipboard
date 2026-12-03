@@ -3,6 +3,7 @@ use std::time::Duration;
 use syncboard_core::client::{self, Identity};
 use syncboard_core::crypto;
 use syncboard_core::frame::Message;
+use syncboard_core::snippets::Snippet;
 use syncboard_core::{ClipContent, Engine, Event};
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -229,6 +230,41 @@ async fn phone_unpair_removes_it_on_the_pc() {
     w.write(&Message::new(json!({"t":"unpaired"}))).await.unwrap();
     next_event(&mut rx, |e| matches!(e, Event::PeerDisconnected { .. })).await;
     assert!(engine.peers().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn encrypted_peer_can_deliver_snippet_tombstone() {
+    let dir = temp_dir();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let engine = Engine::start(&dir, 0, tx).await.unwrap();
+    let addr = format!("127.0.0.1:{}", engine.port());
+    let me = Identity { id: "pc-snippet".into(), name: "PC Snippet".into() };
+    let p = client::parse_pair_uri(&engine.pairing_uri()).unwrap();
+    let (_, psk) = client::pair_qr(&addr, &me, &p.token).await.unwrap();
+    let (_r, mut w) = client::connect_session(&addr, &me, &psk).await.unwrap();
+    next_event(&mut rx, |e| matches!(e, Event::PeerConnected { .. })).await;
+
+    let snippet = Snippet {
+        id: "snippet-1".into(),
+        title: "邮箱".into(),
+        text: "".into(),
+        pinned: false,
+        created_at: 1,
+        updated_at: 2,
+        version: 3,
+        deleted: true,
+        deleted_at: Some(2),
+    };
+    w.write(&Message::new(json!({"t":"snippet.sync","snippet":snippet}))).await.unwrap();
+    match next_event(&mut rx, |e| matches!(e, Event::SnippetSync { .. })).await {
+        Event::SnippetSync { from, snippet } => {
+            assert_eq!(from, "pc-snippet");
+            assert_eq!(snippet.id, "snippet-1");
+            assert!(snippet.deleted);
+        }
+        _ => unreachable!(),
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
