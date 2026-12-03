@@ -1220,6 +1220,7 @@ window.addEventListener("keyup", () => releaseAllInteractionLocks(audioKeyboardL
 window.addEventListener("blur", () => {
   releaseAllInteractionLocks(audioPointerLocks);
   releaseAllInteractionLocks(audioKeyboardLocks);
+  releaseAllInteractionLocks(audioFocusLocks);
 });
 listen("audioState", (e) => {
   const next = e.payload;
