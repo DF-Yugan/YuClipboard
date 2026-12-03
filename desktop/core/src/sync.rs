@@ -26,6 +26,7 @@ pub struct ClipSync {
     /// Hash of the clipboard content both sides currently agree on.
     last: Mutex<String>,
     paused_until: Mutex<Option<Instant>>,
+    history_changed: Box<dyn Fn() + Send + Sync>,
 }
 
 impl ClipSync {
@@ -69,6 +70,8 @@ impl ClipSync {
         h.retain(|i| i.text != *t);
         h.push_front(HistoryItem { text: t.clone(), from, at });
         h.truncate(HISTORY);
+        drop(h);
+        (self.history_changed)();
     }
 
     pub fn history(&self) -> Vec<HistoryItem> {
@@ -77,6 +80,7 @@ impl ClipSync {
 
     pub fn clear_history(&self) {
         self.history.lock().unwrap().clear();
+        (self.history_changed)();
     }
 
     /// Puts a history entry back on this PC's clipboard, and the phone's.
@@ -149,6 +153,7 @@ pub fn start(
     engine: Arc<Engine>,
     mut events: UnboundedReceiver<Event>,
     forward: impl Fn(Event) + Send + 'static,
+    history_changed: impl Fn() + Send + Sync + 'static,
 ) -> Arc<ClipSync> {
     let sync = Arc::new(ClipSync {
         engine,
@@ -156,6 +161,7 @@ pub fn start(
         history: Mutex::new(Default::default()),
         last: Mutex::new(String::new()),
         paused_until: Mutex::new(None),
+        history_changed: Box::new(history_changed),
     });
     let rt = tokio::runtime::Handle::current();
     let s = sync.clone();

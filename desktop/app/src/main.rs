@@ -1232,7 +1232,13 @@ fn main() {
                 engine.set_fs_host(Arc::new(pcfs_host::WinFsHost));
                 spawn_screenshot_gallery(engine.clone());
                 let h = handle.clone();
-                let sync = syncboard_core::sync::start(engine.clone(), rx, move |ev| on_engine_event(&h, ev));
+                let history_handle = handle.clone();
+                let sync = syncboard_core::sync::start(
+                    engine.clone(),
+                    rx,
+                    move |ev| on_engine_event(&h, ev),
+                    move || notify_ui(&history_handle, "clipHistory", json!({})),
+                );
                 engine.start_pc_links();
                 Ok::<_, anyhow_like::Error>((engine, sync))
             })

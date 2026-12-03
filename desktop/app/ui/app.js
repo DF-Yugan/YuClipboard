@@ -1249,17 +1249,12 @@ listen("audioState", (e) => {
   const next = e.payload;
   if (acceptAudioSnapshot(next) && audioStatusPromise) audioStatusQueued = true;
 });
+listen("clipHistory", () => refreshHistory()).catch(() => {});
 
 // Only while this window exists (it is destroyed in light mode): no background polling.
-function tick() {
-  if (document.visibilityState !== "visible") return;
-  refreshHistory();
-}
-setInterval(tick, 15000);
-setInterval(() => document.visibilityState === "visible" && refreshCloud(), 60000);
 refreshCloud(true);
 listen("cloud", (e) => {
-  if (e.payload && e.payload.connected !== undefined) refreshCloud();
+  if (e.payload && (e.payload.connected !== undefined || e.payload.push)) refreshCloud();
 });
 listen("cloud-clip", () => toast("验证码已复制到剪贴板"));
 statusTimer = setInterval(() => document.visibilityState === "visible" && refreshPhoneStatus(), 30000);
