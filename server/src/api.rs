@@ -517,6 +517,26 @@ pub async fn devices(State(state): State<AppState>) -> Response {
     }
 }
 
+#[derive(Deserialize)]
+pub struct UpdateQuery {
+    pub platform: Option<String>,
+}
+
+/// Public update manifest. The deployer may place `updates/manifest.json` beside the binary;
+/// an absent file simply means that no release has been published yet.
+pub async fn update(Query(q): Query<UpdateQuery>) -> Response {
+    let platform = q.platform.unwrap_or_else(|| "android".into());
+    if !matches!(platform.as_str(), "android" | "windows") {
+        return api_error(StatusCode::BAD_REQUEST, "bad_platform", "platform must be android or windows");
+    }
+    let data = std::fs::read_to_string("updates/manifest.json")
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.get(&platform).cloned())
+        .unwrap_or_else(|| json!({"version": null}));
+    ok(data)
+}
+
 fn mask_user(user: &str) -> String {
     match user.split_once('@') {
         Some((name, domain)) => {

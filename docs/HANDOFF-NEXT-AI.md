@@ -163,3 +163,21 @@
 - 服务器内存 < 256 MB；桌面常驻增量 < 10 MB。
 - 不推送 GitHub（用户要求）；服务器变更同步到 `E:\aliyun\PROJECT-HANDOFF.md`。
 - 密钥/授权码不进仓库。
+
+---
+
+## 10. 2026-12-03 当前实现（后续 AI 以本节为准）
+
+- 同步引擎已真正运行在 `com.android.systemui`；App 不再启动 `LsposedSyncService`，App 进程关闭或 force-stop 后引擎仍工作。
+- SystemUI 日志：`/data/user_de/0/com.android.systemui/files/yuclipboard.log`；引擎日志：同目录 `daemon.log`；模块配置：`engine.json`。
+- LSPosed 作用域：`com.android.systemui`、`system`、`com.android.providers.telephony`。
+- 通知由 SystemUI 的 `NotificationListenerService$NotificationListenerWrapper` 截获；短信由 telephony Provider 的 `insert` 截获。
+- 云端已绑定时，短信/通知只走服务器 AI/规则摘要再扇出所有电脑，不再同时发一份局域网原始通知，避免桌面双 toast。
+- 手机通知事件先写 `files/notif-outbox/` 持久队列，再签名上传；失败每 30 秒重试，成功后删除。
+- Android/Windows 检查更新已切到自有 `/v1/update`；没有发布清单时返回 `version=null`，不会访问 GitHub。
+- 锁屏写入按顺序暂存，解锁后重放并回读；已验证连续两条最终为最后一条。
+- 截图直接复用原 MediaStore URI，不再额外生成 `yuclip-clipboard.jpg`。电脑发来的图片写入 `Pictures/YuClipboard/` 的 JPEG MediaStore 项。
+- App 首页显示最近同步时间和局域网/云端通道；云端状态不再提供会停掉业务的 `cloudEnabled` 开关。
+- QQ 邮件免打扰已实现并部署，默认 22:00–08:00；静默时仍保存历史，不推送、不自动写验证码。服务器备份：部署时 `clip-server.bak-*`。
+- QQ 的系统原生图片粘贴在此 HyperOS 上即使使用系统相册原生复制也无法发送，微信正常；已挂起，不要再用修改 URI 的方式反复试。
+- 当前仍有未完成：DeepSeek Key、两台电脑实机多端回归、release 包、内部广播鉴权、桌面最近同步显示、更新清单实际发布文件。

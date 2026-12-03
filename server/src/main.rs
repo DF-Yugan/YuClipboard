@@ -139,6 +139,7 @@ async fn run() -> anyhow::Result<()> {
         .route("/healthz", get(api::healthz))
         .route("/ws", get(ws::handler))
         .route("/v1/enroll", post(api::enroll))
+        .route("/v1/update", get(api::update))
         .nest("/v1", signed)
         .fallback(|| async {
             (

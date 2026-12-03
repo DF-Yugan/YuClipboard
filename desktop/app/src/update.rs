@@ -4,7 +4,8 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub const REPO: &str = "https://github.com/copylee711/syncboard";
+pub const UPDATE_API: &str = "https://api.df-yugan.online/v1/update";
+pub const SITE: &str = "https://api.df-yugan.online";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -77,19 +78,24 @@ fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
     Err(err)
 }
 
-/// The latest release's version, read from where `/releases/latest` redirects
-/// (unlike the REST API, this has no rate limit).
+fn update_info() -> Result<serde_json::Value, String> {
+    let url = format!("{UPDATE_API}?platform=windows");
+    let bytes = curl(&["-L", "-m", "25", &url])
+        .map_err(|e| format!("无法连接更新服务器：{e}"))?;
+    let body: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| format!("更新清单格式错误：{e}"))?;
+    body.get("data").cloned().ok_or_else(|| "更新清单缺少 data".into())
+}
+
 pub fn latest_version() -> Result<String, String> {
-    let head = curl(&["-I", "-m", "20", &format!("{REPO}/releases/latest")])
-        .map_err(|e| format!("无法连接 GitHub：{e}"))?;
-    String::from_utf8_lossy(&head)
-        .lines()
-        .find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.eq_ignore_ascii_case("location").then(|| v.trim().rsplit("/tag/v").next().map(str::to_owned))?
-        })
-        .filter(|v| !version_tuple(v).is_empty())
-        .ok_or_else(|| "没有找到发布版本".into())
+    let info = update_info()?;
+    let v = info["version"].as_str().map(str::to_owned)
+        .ok_or_else(|| "服务器尚未发布桌面更新".to_string())?;
+    if version_tuple(&v).is_empty() {
+        Err("服务器尚未发布桌面更新".into())
+    } else {
+        Ok(v)
+    }
 }
 
 /// The phone APK released with this desktop version.
@@ -101,7 +107,10 @@ pub fn apk_name() -> String {
 /// a direct link opened from a QR scanner lands in a Chrome Custom Tab, which can stall
 /// at 100% without finishing the download; tapping the APK on the page works.
 pub fn release_page() -> String {
-    format!("{REPO}/releases/tag/v{VERSION}")
+    update_info()
+        .ok()
+        .and_then(|v| v["page"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| UPDATE_API.to_string())
 }
 
 fn old_exe(exe: &Path) -> PathBuf {
@@ -127,17 +136,21 @@ pub enum Installed {
 /// Downloads `version`, checks it against the release's SHA256SUMS.txt and swaps it in
 /// for the running exe (Windows allows renaming a running exe). The caller restarts.
 pub fn install(version: &str, progress: impl Fn(u64, u64)) -> Result<Installed, String> {
-    let name = format!("SyncBoard-{version}-windows-x64.exe");
-    let base = format!("{REPO}/releases/download/v{version}");
-    let sums = curl(&["-L", "-m", "30", &format!("{base}/SHA256SUMS.txt")]).map_err(|e| format!("下载校验文件失败：{e}"))?;
-    let want = String::from_utf8_lossy(&sums)
-        .lines()
-        .find_map(|l| l.split_once(char::is_whitespace).filter(|(_, f)| f.trim() == name).map(|(h, _)| h.to_lowercase()))
-        .ok_or("发布中没有 Windows 版本")?;
+    let info = update_info()?;
+    if info["version"].as_str() != Some(version) {
+        return Err("请求的版本不是当前桌面发布版本".into());
+    }
+    let url = info["url"].as_str().filter(|u| u.starts_with("https://"))
+        .ok_or("更新清单缺少下载地址")?;
+    let want = info["sha256"].as_str().map(str::to_lowercase)
+        .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+        .ok_or("更新清单缺少 SHA-256")?;
+    let name = url.rsplit('/').next().filter(|n| !n.is_empty())
+        .ok_or("下载地址无效")?;
 
     let tmp = std::env::temp_dir().join(format!("{name}.part"));
     let _ = std::fs::remove_file(&tmp);
-    download(&format!("{base}/{name}"), &tmp, progress).map_err(|e| format!("下载失败：{e}"))?;
+    download(url, &tmp, progress).map_err(|e| format!("下载失败：{e}"))?;
     let bytes = std::fs::read(&tmp).map_err(|e| e.to_string())?;
     if syncboard_core::crypto::sha256_hex(&bytes) != want {
         let _ = std::fs::remove_file(&tmp);

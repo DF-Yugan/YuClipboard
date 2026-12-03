@@ -261,7 +261,7 @@ fn apk_qr() -> Value {
 
 #[tauri::command]
 fn open_releases() {
-    system::open_url(&format!("{}/releases", update::REPO));
+    system::open_url(update::SITE);
 }
 
 // ---------- phone setup (USB / wireless / hotspot) ----------
