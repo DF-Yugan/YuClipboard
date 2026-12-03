@@ -16,6 +16,7 @@ import android.util.Log
 import app.syncboard.proto.Crypto
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.security.MessageDigest
 
 /** Local clipboard content, as seen by the sync engine. */
 sealed class Clip {
@@ -50,6 +51,8 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
     @Volatile private var lastSetText: String? = null
     private val pendingWrites = ArrayDeque<ClipData>()
     @Volatile private var pendingReceiverRegistered = false
+    private val galleryLock = Any()
+    private val galleryByContent = LinkedHashMap<String, String>()
 
     /** LSPosed module saw a new clip; wake the engine. */
     fun inject(clip: Clip) {
@@ -174,39 +177,118 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
      */
     fun importGalleryImage(source: File, displayName: String, album: String, retainDays: Int): String? {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return null
+        return synchronized(galleryLock) {
+            val resolver = ctx.contentResolver
+            val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val safeAlbum = album.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "SyncBoard" }
+            val relativePath = "Pictures/$safeAlbum/"
+            val contentKey = imageContentKey(source)
+            val known = contentKey?.let { galleryByContent[it] }
+            if (known != null) {
+                val valid = runCatching {
+                    resolver.openFileDescriptor(android.net.Uri.parse(known), "r")?.use { }
+                }.isSuccess
+                if (valid) return@synchronized known
+                galleryByContent.values.remove(known)
+            }
+            val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "image.png" }
+            val mime = when (safeName.substringAfterLast('.', "").lowercase()) {
+                "jpg", "jpeg" -> "image/jpeg"
+                "webp" -> "image/webp"
+                "gif" -> "image/gif"
+                else -> "image/png"
+            }
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values) ?: return@synchronized null
+            try {
+                resolver.openOutputStream(uri, "w")?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw java.io.IOException("cannot open MediaStore output")
+                resolver.update(uri, android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                    put(android.provider.MediaStore.MediaColumns.SIZE, source.length())
+                }, null, null)
+                cleanupGallery(relativePath, retainDays)
+                val uriText = uri.toString()
+                if (contentKey != null) {
+                    if (galleryByContent.size >= 512) {
+                        galleryByContent.remove(galleryByContent.keys.first())
+                    }
+                    galleryByContent[contentKey] = uriText
+                }
+                uriText
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                DaemonLog.w("gallery import failed for $safeName: ${e.message}")
+                null
+            }
+        }
+    }
+
+    /** Stable pixel identity, independent of PNG/JPEG encoding or source path. */
+    private fun contentKey(bitmap: Bitmap): String {
+        val pixels = java.nio.ByteBuffer.allocate(bitmap.byteCount)
+        bitmap.copyPixelsToBuffer(pixels)
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update("${bitmap.width}x${bitmap.height}:".toByteArray())
+        digest.update(pixels.array())
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun imageContentKey(source: File): String? = runCatching {
+        val bitmap = BitmapFactory.decodeFile(source.path) ?: return@runCatching null
+        try {
+            contentKey(bitmap)
+        } finally {
+            bitmap.recycle()
+        }
+    }.getOrNull()
+
+    /** Removes duplicate pixels left by older two-path imports and seeds dedupe state. */
+    fun dedupeGallery(relativePath: String): Int {
         val resolver = ctx.contentResolver
         val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val safeAlbum = album.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "SyncBoard" }
-        val relativePath = "Pictures/$safeAlbum/"
-        val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "image.png" }
-        val mime = when (safeName.substringAfterLast('.', "").lowercase()) {
-            "jpg", "jpeg" -> "image/jpeg"
-            "webp" -> "image/webp"
-            "gif" -> "image/gif"
-            else -> "image/png"
+        val seen = HashMap<String, String>()
+        var removed = 0
+        val duplicateIds = ArrayList<Long>()
+        runCatching {
+            resolver.query(
+                collection,
+                arrayOf(android.provider.BaseColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                arrayOf(relativePath),
+                "${android.provider.MediaStore.MediaColumns.DATE_ADDED} ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val uri = android.content.ContentUris.withAppendedId(collection, id)
+                    val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: continue
+                    val key = try {
+                        contentKey(bitmap)
+                    } finally {
+                        bitmap.recycle()
+                    }
+                    if (seen.putIfAbsent(key, uri.toString()) != null) {
+                        duplicateIds += id
+                    }
+                }
+            }
+        }.onFailure { DaemonLog.w("gallery dedupe scan failed: ${it.message}") }
+        for (id in duplicateIds) {
+            val uri = android.content.ContentUris.withAppendedId(collection, id)
+            if (runCatching { resolver.delete(uri, null, null) }.getOrDefault(0) > 0) removed++
         }
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
-            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        synchronized(galleryLock) {
+            galleryByContent.clear()
+            galleryByContent.putAll(seen)
         }
-        val uri = resolver.insert(collection, values) ?: return null
-        return try {
-            resolver.openOutputStream(uri, "w")?.use { output ->
-                source.inputStream().use { input -> input.copyTo(output) }
-            } ?: throw java.io.IOException("cannot open MediaStore output")
-            resolver.update(uri, android.content.ContentValues().apply {
-                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-                put(android.provider.MediaStore.MediaColumns.SIZE, source.length())
-            }, null, null)
-            cleanupGallery(relativePath, retainDays)
-            uri.toString()
-        } catch (e: Exception) {
-            runCatching { resolver.delete(uri, null, null) }
-            DaemonLog.w("gallery import failed for $safeName: ${e.message}")
-            null
-        }
+        if (removed > 0) DaemonLog.i("gallery dedupe removed $removed duplicate image(s)")
+        return removed
     }
 
     /** Persists clipboard PNG bytes as a unique image in the one visible SyncBoard album. */

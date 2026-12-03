@@ -64,6 +64,7 @@ object SystemUiEngine {
         val config = Config.load(File(context.filesDir, "engine.json"))
         val bridge = ClipboardBridge(context)
         bridge.removeLegacyClipboardAlbum()
+        runCatching { bridge.dedupeGallery("Pictures/SyncBoard/") }
         runCatching { bridge.cleanupGallery("Pictures/SyncBoard/", config.settings.imageRetainDays) }
         val privateDownloadDir = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
