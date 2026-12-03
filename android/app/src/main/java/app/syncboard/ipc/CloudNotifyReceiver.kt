@@ -30,6 +30,8 @@ class CloudNotifyReceiver : BroadcastReceiver() {
                 .setContentText(text.take(400))
                 .setStyle(Notification.BigTextStyle().bigText(text.take(400)))
                 .setAutoCancel(true)
+                // This notification came from the relay itself; never upload it again.
+                .addExtras(android.os.Bundle().apply { putBoolean("yuclip.internal", true) })
             if (code.isNotEmpty()) {
                 // HyperOS 会丢弃后台进程的剪贴板写入，所以再给一个用户点一下就能复制的入口：
                 // Activity 在前台，写入不会被拦。

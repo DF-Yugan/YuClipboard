@@ -1,6 +1,7 @@
 package app.syncboard.daemon
 
 import android.content.ContentResolver
+import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Bundle
@@ -28,6 +29,7 @@ import java.util.concurrent.TimeUnit
  */
 class MediaWatcher(
     private val resolver: ContentResolver,
+    private val appContext: Context? = null,
     /** The file, and its MediaStore URI and type when known. */
     private val onImage: (File, Uri?, String?) -> Unit,
 ) {
@@ -103,7 +105,7 @@ class MediaWatcher(
     }
 
     private fun userUnlocked(): Boolean = runCatching {
-        ShellContext.init().getSystemService(android.os.UserManager::class.java)?.isUserUnlocked
+        (appContext ?: ShellContext.init()).getSystemService(android.os.UserManager::class.java)?.isUserUnlocked
     }.getOrNull() ?: true
 
     /**
@@ -124,7 +126,9 @@ class MediaWatcher(
         }
     }.onFailure { Log.w(TAG, "MediaStore max id failed", it) }.getOrNull()
 
-    private val power by lazy { runCatching { ShellContext.init().getSystemService(android.os.PowerManager::class.java) }.getOrNull() }
+    private val power by lazy {
+        runCatching { (appContext ?: ShellContext.init()).getSystemService(android.os.PowerManager::class.java) }.getOrNull()
+    }
     /** Images MediaStore lists but whose file isn't readable yet: id → first seen (ms). */
     private val notReady = HashMap<Long, Long>()
 

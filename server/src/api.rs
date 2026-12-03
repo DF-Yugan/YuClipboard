@@ -569,6 +569,15 @@ pub async fn settings_get(State(state): State<AppState>) -> Response {
         .ok()
         .flatten()
         .unwrap_or_else(|| "off".into());
+    let quiet = |key: &str, default: i64| {
+        state
+            .store
+            .setting(key)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(default)
+    };
     ok(json!({
         "retention_days": retention,
         "retention_choices": RETENTION_CHOICES,
@@ -578,6 +587,9 @@ pub async fn settings_get(State(state): State<AppState>) -> Response {
         "mail_user": if mail_user.is_empty() { Value::Null } else { json!(mask_user(&mail_user)) },
         "mail_pass_set": mail_pass_set,
         "mail_status": mail_status,
+        "mail_quiet": quiet("mail_quiet", 0) == 1,
+        "mail_quiet_start": quiet("mail_quiet_start", 22),
+        "mail_quiet_end": quiet("mail_quiet_end", 8),
     }))
 }
 
@@ -586,6 +598,9 @@ pub struct SettingsBody {
     pub retention_days: Option<i64>,
     pub ai_enabled: Option<bool>,
     pub mail_enabled: Option<bool>,
+    pub mail_quiet: Option<bool>,
+    pub mail_quiet_start: Option<i64>,
+    pub mail_quiet_end: Option<i64>,
 }
 
 pub async fn settings_set(State(state): State<AppState>, Json(body): Json<SettingsBody>) -> Response {
@@ -607,6 +622,24 @@ pub async fn settings_set(State(state): State<AppState>, Json(body): Json<Settin
     }
     if let Some(mail) = body.mail_enabled {
         let _ = state.store.set_setting("mail_enabled", if mail { "1" } else { "0" });
+    }
+    if let Some(quiet) = body.mail_quiet {
+        let _ = state.store.set_setting("mail_quiet", if quiet { "1" } else { "0" });
+    }
+    for (key, value) in [
+        ("mail_quiet_start", body.mail_quiet_start),
+        ("mail_quiet_end", body.mail_quiet_end),
+    ] {
+        if let Some(hour) = value {
+            if !(0..=23).contains(&hour) {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "bad_quiet_hour",
+                    "quiet hour must be 0..23",
+                );
+            }
+            let _ = state.store.set_setting(key, &hour.to_string());
+        }
     }
     settings_get(State(state)).await
 }

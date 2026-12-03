@@ -21,6 +21,8 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import java.io.File
+import java.util.UUID
 
 /**
  * Cloud relay client: HTTP API (enroll / notify / history / settings / mail) and the
@@ -32,6 +34,12 @@ object Cloud {
     const val RELAY_URL = "wss://relay.df-yugan.online/ws"
     const val STATUS_URL = "https://status.df-yugan.online"
     private const val TAG = "SyncBoardCloud"
+    @Volatile private var outboxDir: File? = null
+
+    fun configureOutbox(dir: File) {
+        runCatching { dir.mkdirs() }
+        outboxDir = dir
+    }
 
     // ---------- keys ----------
 
@@ -123,15 +131,61 @@ object Cloud {
         return data.getString("device")
     }
 
-    fun postNotif(settings: Settings, pkg: String, app: String, title: String, text: String, ts: Long) {
-        if (!settings.cloudEnabled || !settings.cloudNotif) return
-        if (text.isBlank()) return
-        val body = JSONObject().put("app", app).put("package", pkg)
+    fun postNotif(settings: Settings, pkg: String, app: String, title: String, text: String, ts: Long): Boolean {
+        if (!settings.cloudNotif || settings.cloudDevice == null || settings.cloudPriv == null) return false
+        if (text.isBlank()) return false
+        val event = JSONObject().put("eventId", UUID.randomUUID().toString())
+            .put("app", app).put("package", pkg)
             .put("title", title.take(200)).put("text", text.take(2000)).put("ts", ts)
-            .toString().toByteArray(StandardCharsets.UTF_8)
-        runCatching { signed("POST", "/v1/notif", settings, "/v1/notif", body) }
+        val file = persist(event)
+        val sent = sendEvent(settings, event)
+        if (sent) file?.delete()
+        return sent
+    }
+
+    /** Retries persisted notification events; returns how many were accepted by the relay. */
+    fun retryOutbox(settings: Settings): Int {
+        if (!settings.cloudNotif || settings.cloudDevice == null || settings.cloudPriv == null) return 0
+        val files = outboxDir?.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            ?.sortedBy { it.lastModified() }.orEmpty()
+        var sent = 0
+        for (f in files) {
+            val event = runCatching { JSONObject(f.readText()) }.getOrNull() ?: run {
+                f.delete()
+                continue
+            }
+            if (!sendEvent(settings, event)) break
+            f.delete()
+            sent++
+        }
+        return sent
+    }
+
+    private fun persist(event: JSONObject): File? {
+        return runCatching {
+            val dir = outboxDir ?: return@runCatching null
+            dir.mkdirs()
+            val f = File(dir, "${System.currentTimeMillis()}-${UUID.randomUUID()}.json")
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(event.toString())
+            if (!tmp.renameTo(f)) throw java.io.IOException("outbox rename failed")
+            val all = dir.listFiles { x -> x.name.endsWith(".json") }.orEmpty().sortedBy { it.lastModified() }
+            for (old in all.dropLast(500)) old.delete()
+            val cutoff = System.currentTimeMillis() - 7L * 24 * 3600 * 1000
+            all.filter { it.lastModified() < cutoff }.forEach { it.delete() }
+            f
+        }.getOrNull()
+    }
+
+    private fun sendEvent(settings: Settings, event: JSONObject): Boolean {
+        val wire = JSONObject(event.toString())
+        wire.remove("eventId")
+        event.optString("eventId").takeIf { it.isNotEmpty() }?.let { wire.put("event_id", it) }
+        val body = wire.toString().toByteArray(StandardCharsets.UTF_8)
+        return runCatching { signed("POST", "/v1/notif", settings, "/v1/notif", body) }
             .onSuccess { DaemonLog.i("cloud notif sent to relay") }
             .onFailure { DaemonLog.w("notif upload failed: ${it.message}") }
+            .isSuccess
     }
 
     fun history(settings: Settings, before: Long? = null, limit: Int = 50): JSONObject {
@@ -162,7 +216,7 @@ object Cloud {
         var backoff = 2_000L
         while (!stop()) {
             val s = settingsProvider()
-            if (s == null || !s.cloudEnabled || s.cloudDevice == null || s.cloudPriv == null) {
+            if (s == null || s.cloudDevice == null || s.cloudPriv == null) {
                 Thread.sleep(2_000)
                 continue
             }

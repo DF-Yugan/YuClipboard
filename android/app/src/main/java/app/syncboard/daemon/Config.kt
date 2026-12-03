@@ -45,7 +45,7 @@ class Settings(
     /** Turn off Android 12+'s "pasted from clipboard" toast (a system-wide setting). */
     var hideAccessToast: Boolean = true,
     /** Put new screenshots on the phone and PC clipboards. */
-    var copyScreenshots: Boolean = false,
+    var copyScreenshots: Boolean = true,
     /** Put new camera photos (DCIM/Camera) on the phone and PC clipboards. */
     var copyCameraPhotos: Boolean = false,
     /** Also new images in these folders (MediaStore relative paths, e.g. "Pictures/WeiXin"). */
@@ -53,12 +53,12 @@ class Settings(
     /** Send the verification code of each new text message to the PCs (not the message). */
     var syncSmsCodes: Boolean = true,
     /** Send every new text message (sender and text) to the PCs, to show as a notification. */
-    var syncSms: Boolean = false,
+    var syncSms: Boolean = true,
     /**
      * Pass app notifications to the PCs (and find codes in 5G messages, which never reach
      * the SMS database). Needs the app's notification listener, granted by the daemon.
      */
-    var syncNotifications: Boolean = false,
+    var syncNotifications: Boolean = true,
     /**
      * Switch developer options off once a PC has set this phone up over adb (the system
      * advises against leaving them on). The app switches them on briefly whenever the
@@ -76,11 +76,14 @@ class Settings(
     var cloudPriv: String? = null,
     var cloudPub: String? = null,
     /** Pass phone notifications to the PC through the server (category decides clipboard). */
-    var cloudNotif: Boolean = false,
+    var cloudNotif: Boolean = true,
     /** Days the server keeps notification summaries; 0 = forever. */
     var cloudRetention: Int = 30,
     /** Server-side QQ mail sync, toggled from the phone. */
     var cloudMail: Boolean = false,
+    var mailQuiet: Boolean = false,
+    var mailQuietStart: Int = 22,
+    var mailQuietEnd: Int = 8,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("syncText", syncText).put("syncImages", syncImages)
@@ -92,6 +95,7 @@ class Settings(
         .put("cloudEnabled", cloudEnabled).put("cloudDevice", cloudDevice ?: JSONObject.NULL)
         .put("cloudPriv", cloudPriv ?: JSONObject.NULL).put("cloudPub", cloudPub ?: JSONObject.NULL)
         .put("cloudNotif", cloudNotif).put("cloudRetention", cloudRetention).put("cloudMail", cloudMail)
+        .put("mailQuiet", mailQuiet).put("mailQuietStart", mailQuietStart).put("mailQuietEnd", mailQuietEnd)
 
     fun update(o: JSONObject) {
         if (o.has("syncText")) syncText = o.getBoolean("syncText")
@@ -115,6 +119,9 @@ class Settings(
         if (o.has("cloudNotif")) cloudNotif = o.getBoolean("cloudNotif")
         if (o.has("cloudRetention")) cloudRetention = o.getInt("cloudRetention").coerceIn(0, 90)
         if (o.has("cloudMail")) cloudMail = o.getBoolean("cloudMail")
+        if (o.has("mailQuiet")) mailQuiet = o.getBoolean("mailQuiet")
+        if (o.has("mailQuietStart")) mailQuietStart = o.getInt("mailQuietStart").coerceIn(0, 23)
+        if (o.has("mailQuietEnd")) mailQuietEnd = o.getInt("mailQuietEnd").coerceIn(0, 23)
     }
 }
 

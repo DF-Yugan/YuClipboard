@@ -52,6 +52,12 @@ class Engine(
     private val notify: ((String, String) -> Unit)? = null,
     /** Writes text to the clipboard the way this process can; null falls back to [bridge]. */
     private val setClip: ((String) -> Boolean)? = null,
+    /** Same for images: SystemUI is the only process HyperOS lets write in the background. */
+    private val setImageClip: ((String) -> Boolean)? = null,
+    /** SystemUI context when the engine is hosted there; avoids the shell-only context path. */
+    private val appContext: android.content.Context? = null,
+    /** Disable the app notification-listener and direct SMS reader when hosted in SystemUI. */
+    private val systemSide: Boolean = false,
 ) {
     private val io = Executors.newCachedThreadPool()
     private val timer = Executors.newSingleThreadScheduledExecutor()
@@ -76,19 +82,19 @@ class Engine(
     private val waiters = ConcurrentHashMap<String, Waiter>()
     private val seen = ArrayDeque<String>()
 
-    private val media = MediaWatcher(bridge.resolver) { f, uri, mime ->
+    private val media = MediaWatcher(bridge.resolver, appContext) { f, uri, mime ->
         val png = ClipboardBridge.toPng(f.readBytes(), MAX_IMAGE) ?: return@MediaWatcher
-        // Paste on the phone too (our own clip is not re-sent). The image's MediaStore URI
-        // works without the app running; when inotify saw it first it may take a moment
-        // to be indexed.
-        val known = uri?.let { it to (mime ?: "image/png") } ?: (0 until 5).firstNotNullOfOrNull { i ->
-            if (i > 0) Thread.sleep(300)
-            bridge.mediaUriOf(f.path)
-        }
+        // Screenshots already have a valid MediaStore URI. Reuse it instead of creating a
+        // second gallery item just to adapt the clipboard.
+        val known = uri?.let { it to (mime ?: bridge.resolver.getType(it) ?: "image/png") }
+            ?: (0 until 5).firstNotNullOfOrNull { i ->
+                if (i > 0) Thread.sleep(300)
+                bridge.mediaUriOf(f.path)
+            }
         if (known != null) bridge.setMediaImage(known.first, known.second) else bridge.setImage(png)
         // Paused, or images not synced: it stays on the phone.
         if (config.settings.paused || !config.settings.syncImages) return@MediaWatcher
-        val n = pushImage(png)
+        val n = pushImage(png).sent
         Log.i(TAG, "new image copied (${png.size} bytes, $n PC(s))")
         trimSoon()
     }
@@ -98,22 +104,19 @@ class Engine(
      * a verification code does (短信验证码同步), never the text around it.
      */
     private val sms = SmsWatcher(bridge.resolver) { address, body ->
-        val s = config.settings
-        val found = SmsCode.find(body)
-        val m = if (s.syncSms && firstTime("text:" + body.take(60))) {
-            // The code goes with it; mark it sent so the messaging app's notification doesn't repeat it.
-            found?.let { firstTime("code:" + it.code) }
-            Message.of("t" to "sms.new", "from" to address, "body" to body.take(4000),
-                "code" to found?.code, "source" to found?.source, "ts" to System.currentTimeMillis())
-        } else if (s.syncSmsCodes && found != null && firstTime("code:" + found.code)) {
-            Message.of("t" to "sms.code", "code" to found.code, "source" to found.source, "ts" to System.currentTimeMillis())
-        } else return@SmsWatcher
-        Log.i(TAG, "SMS ${m.kind} to ${sessions.size} PC(s)")
-        broadcast { it.writer.write(m) }
+        processSms(address, body, System.currentTimeMillis())
     }
 
     /** Codes and texts sent lately: a normal SMS shows up both in the inbox and as a notification. */
     private val recentSent = ArrayDeque<Pair<Long, String>>()
+    private val recentInbox = ArrayDeque<Pair<Long, String>>()
+    @Volatile private var lastSyncAt = 0L
+    @Volatile private var lastSyncChannel = ""
+
+    private fun markSync(channel: String) {
+        lastSyncChannel = channel
+        lastSyncAt = System.currentTimeMillis()
+    }
 
     private fun firstTime(key: String): Boolean = synchronized(recentSent) {
         val now = System.currentTimeMillis()
@@ -132,7 +135,7 @@ class Engine(
     }
 
     private fun appLabel(pkg: String): String = runCatching {
-        val pm = ShellContext.init().packageManager
+        val pm = (appContext ?: ShellContext.init()).packageManager
         pm.getApplicationInfo(pkg, 0).loadLabel(pm).toString()
     }.getOrDefault(pkg)
 
@@ -144,17 +147,25 @@ class Engine(
         if (!s.syncNotifications) return
         val title = o.optString("title")
         val text = o.optString("text")
+        // The telephony provider already delivered this SMS, usually milliseconds earlier.
+        if (isSmsPackage(pkg) && isRecentInbox(text)) return
+        if (!firstTime("n:$pkg:$title:$text")) return
         // The relay carries the same notifications to the PC when it is off the LAN.
-        if (config.settings.cloudEnabled && config.settings.cloudNotif) {
+        if (config.settings.cloudDevice != null && config.settings.cloudNotif) {
             val s2 = config.settings
             Thread {
                 runCatching {
-                    Cloud.postNotif(s2, pkg, appLabel(pkg), title, text, o.optLong("ts", System.currentTimeMillis()))
+                    if (Cloud.postNotif(s2, pkg, appLabel(pkg), title, text, o.optLong("ts", System.currentTimeMillis()))) {
+                        markSync("cloud")
+                    }
                 }.onFailure { DaemonLog.w("cloud notif failed: ${it.message}") }
             }.start()
+            // The server is the single notification source when bound: sending the raw
+            // notification over LAN as well makes desktop users see two variants.
+            return
         }
         // The messaging app may post from a helper package (vivo: com.android.mms.service).
-        if (smsApps.any { pkg == it || pkg.startsWith("$it.") }) {
+        if (isSmsPackage(pkg)) {
             val found = SmsCode.find("$title $text")
             if (found != null && s.syncSmsCodes) {
                 if (firstTime("code:" + found.code)) {
@@ -176,18 +187,63 @@ class Engine(
                 return
             }
         }
-        if (config.settings.cloudEnabled && config.settings.cloudNotif) {
-            val s2 = config.settings
-            Thread {
-                runCatching {
-                    Cloud.postNotif(s2, pkg, appLabel(pkg), title, text, o.optLong("ts", System.currentTimeMillis()))
-                }.onFailure { DaemonLog.w("cloud notif failed: ${it.message}") }
-            }.start()
-        }
-        if (!firstTime("n:$pkg:$title:$text")) return
         val m = Message.of("t" to "notif", "pkg" to pkg, "app" to appLabel(pkg), "title" to title, "text" to text,
             "ts" to o.optLong("ts", System.currentTimeMillis()))
         broadcast { it.writer.write(m) }
+    }
+
+    /** New inbox row captured in the telephony provider process. */
+    fun onSms(address: String, body: String, ts: Long) {
+        DaemonLog.i("sms captured from $address (${body.length} chars)")
+        io.execute { processSms(address, body, ts) }
+    }
+
+    private fun processSms(address: String, body: String, ts: Long) {
+        val s = config.settings
+        val found = SmsCode.find(body)
+        val source = found?.source ?: "短信"
+        synchronized(recentInbox) {
+            while (recentInbox.isNotEmpty() && ts - recentInbox.first().first > 120_000) {
+                recentInbox.removeFirst()
+            }
+            recentInbox.addLast(ts to body)
+            while (recentInbox.size > 64) recentInbox.removeFirst()
+        }
+        if (s.syncSms && s.cloudDevice != null && s.cloudNotif &&
+            firstTime("cloud-sms:" + Crypto.sha256(body.toByteArray()).toHex().take(16))
+        ) {
+            val s2 = config.settings
+            Thread {
+                runCatching {
+                    if (Cloud.postNotif(s2, "app.syncboard.sms", source, address, body, ts)) markSync("cloud")
+                }.onFailure { DaemonLog.w("cloud sms failed: ${it.message}") }
+            }.start()
+            return
+        }
+        val m = if (s.syncSms && firstTime("text:" + body.take(60))) {
+            found?.let { firstTime("code:" + it.code) }
+            Message.of("t" to "sms.new", "from" to address, "body" to body.take(4000),
+                "code" to found?.code, "source" to found?.source, "ts" to ts)
+        } else if (s.syncSmsCodes && found != null && firstTime("code:" + found.code)) {
+            Message.of("t" to "sms.code", "code" to found.code, "source" to found.source, "ts" to ts)
+        } else {
+            return
+        }
+        Log.i(TAG, "SMS ${m.kind} to ${sessions.size} PC(s)")
+        broadcast { it.writer.write(m) }
+    }
+
+    private fun isSmsPackage(pkg: String): Boolean =
+        smsApps.any { pkg == it || pkg.startsWith("$it.") } ||
+            pkg.contains("messaging", true) || pkg.contains(".mms", true) || pkg.contains(".sms", true)
+
+    private fun isRecentInbox(text: String): Boolean {
+        if (text.isBlank()) return false
+        val probe = text.replace(Regex("\\s+"), " ").trim().take(24)
+        if (probe.length < 4) return false
+        return synchronized(recentInbox) {
+            recentInbox.any { (_, body) -> body.replace(Regex("\\s+"), " ").contains(probe) }
+        }
     }
 
     // ---------- cloud relay ----------
@@ -198,12 +254,15 @@ class Engine(
     private var cloudThread: Thread? = null
 
     private fun cloudStatus(): JSONObject = JSONObject()
-        .put("enabled", config.settings.cloudEnabled)
+        .put("enabled", config.settings.cloudDevice != null)
         .put("bound", config.settings.cloudDevice != null && config.settings.cloudPriv != null)
         .put("device", config.settings.cloudDevice)
         .put("notifications", config.settings.cloudNotif)
         .put("retention", config.settings.cloudRetention)
         .put("mail", config.settings.cloudMail)
+        .put("mailQuiet", config.settings.mailQuiet)
+        .put("mailQuietStart", config.settings.mailQuietStart)
+        .put("mailQuietEnd", config.settings.mailQuietEnd)
         .put("connected", cloudConnected)
         .put("lastError", cloudError ?: JSONObject.NULL)
         .put("statusUrl", Cloud.STATUS_URL)
@@ -211,10 +270,10 @@ class Engine(
     /** Keeps one relay socket thread alive while the cloud is enabled. */
     private fun ensureCloud() {
         if (cloudThread?.isAlive == true) return
-        if (!config.settings.cloudEnabled || config.settings.cloudDevice == null) return
+        if (config.settings.cloudDevice == null || config.settings.cloudPriv == null) return
         cloudStop = false
         cloudThread = Thread({
-            Cloud.runSocket({ config.settings }, { cloudStop || !config.settings.cloudEnabled }, ::onCloudPush) { on, err ->
+            Cloud.runSocket({ config.settings }, { cloudStop }, ::onCloudPush) { on, err ->
                 cloudConnected = on
                 cloudError = err
                 runCatching { emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus())) }
@@ -223,6 +282,7 @@ class Engine(
     }
 
     private fun onCloudPush(data: JSONObject) {
+        markSync("cloud")
         val category = data.optString("category", "notification")
         val app = data.optString("app", "云端")
         val summary = data.optString("summary")
@@ -277,12 +337,15 @@ class Engine(
                     }
                     "set" -> {
                         config.settings.update(req.getJSONObject("settings"))
+                        if (config.settings.cloudDevice != null) config.settings.cloudEnabled = true
                         config.save()
                         val body = JSONObject()
                         if (req.getJSONObject("settings").has("cloudRetention")) body.put("retention_days", config.settings.cloudRetention)
                         if (req.getJSONObject("settings").has("cloudMail")) body.put("mail_enabled", config.settings.cloudMail)
+                        if (req.getJSONObject("settings").has("mailQuiet")) body.put("mail_quiet", config.settings.mailQuiet)
+                        if (req.getJSONObject("settings").has("mailQuietStart")) body.put("mail_quiet_start", config.settings.mailQuietStart)
+                        if (req.getJSONObject("settings").has("mailQuietEnd")) body.put("mail_quiet_end", config.settings.mailQuietEnd)
                         if (body.length() > 0 && config.settings.cloudDevice != null) Cloud.updateServer(config.settings, body)
-                        if (!config.settings.cloudEnabled) cloudStop = true
                         ensureCloud()
                         emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()))
                     }
@@ -370,17 +433,25 @@ class Engine(
     fun start() {
         config.pcs.forEach { ensureLoop(it.id) }
         bridge.listen { io.execute { onLocalChange() } }
-        bridge.listenRemote { text -> io.execute { onExternalClip(text) } }
         applyToastSetting()
         applyMediaSettings()
-        applySmsSetting()
-        applyNotifSetting()
+        if (!systemSide) {
+            bridge.listenRemote { text -> io.execute { onExternalClip(text) } }
+            applySmsSetting()
+            applyNotifSetting()
+        }
         ensureCloud()
         images?.cleanup()
-        timer.scheduleWithFixedDelay({ runCatching { ensureListener() } }, 60, 60, TimeUnit.SECONDS)
+        if (!systemSide) {
+            timer.scheduleWithFixedDelay({ runCatching { ensureListener() } }, 60, 60, TimeUnit.SECONDS)
+        }
         timer.scheduleWithFixedDelay({
             sessions.values.forEach { s -> io.execute { runCatching { s.writer.write(Message.of("t" to "ping")) } } }
         }, 30, 30, TimeUnit.SECONDS)
+        timer.scheduleWithFixedDelay({
+            runCatching { Cloud.retryOutbox(config.settings) }
+                .onSuccess { n -> if (n > 0) DaemonLog.i("retried $n queued cloud events") }
+        }, 15, 30, TimeUnit.SECONDS)
     }
 
     // ---- status / control (called from IPC) ----
@@ -398,6 +469,7 @@ class Engine(
         return JSONObject().put("event", "status").put("deviceId", config.deviceId).put("name", config.name)
             .put("pcs", pcs).put("settings", config.settings.toJson()).put("clients", clients())
             .put("imageCache", imageCacheJson()).put("cloud", cloudStatus())
+            .put("lastSyncAt", lastSyncAt).put("lastSyncChannel", lastSyncChannel)
     }
 
     private fun pushStatus() = emit(status())
@@ -431,8 +503,8 @@ class Engine(
         if (before != config.settings.hideAccessToast) applyToastSetting()
         applyMediaSettings()
         images?.cleanup()
-        if (smsBefore != (config.settings.syncSmsCodes to config.settings.syncSms)) applySmsSetting()
-        if (notifBefore != config.settings.syncNotifications) applyNotifSetting()
+        if (!systemSide && smsBefore != (config.settings.syncSmsCodes to config.settings.syncSms)) applySmsSetting()
+        if (!systemSide && notifBefore != config.settings.syncNotifications) applyNotifSetting()
         pushStatus()
     }
 
@@ -512,6 +584,7 @@ class Engine(
             }
             is Clip.Image -> if (s.syncImages) broadcast { sendImage(it, clip) }
         }
+        if (sessions.isNotEmpty()) markSync("lan")
     }
 
     /** 剪贴板变更来自 LSPosed 模块（后台读不到时由 SystemUI 代读）。 */
@@ -542,14 +615,83 @@ class Engine(
      * Puts an image on the PCs' clipboards because the user asked to (share sheet), so it
      * ignores the pause and image-sync settings. Returns how many PCs it was sent to.
      */
-    fun pushImage(png: ByteArray): Int {
+    data class PushResult(val sent: Int, val queued: Boolean)
+
+    fun pushImage(png: ByteArray, queueIfOffline: Boolean = false): PushResult {
         val clip = Clip.Image(png)
         lastHash = clip.hash
+        val targets = synchronized(config) { config.pcs.map { it.id } }
+        if (queueIfOffline && targets.isNotEmpty() && sessions.size < targets.size) {
+            queueImage(png)
+        }
         val n = sessions.size
         broadcast { sendImage(it, clip) }
+        if (queueIfOffline) sessions.values.forEach { markQueuedSent(clip.hash, it.pc.id) }
         Log.i(TAG, "pushed image (${png.size} bytes) to $n PC(s)")
-        return n
+        return PushResult(n, queueIfOffline && targets.isNotEmpty())
     }
+
+    private val imageQueueDir by lazy { File(downloadDir, ".clip-queue") }
+
+    private fun queueImage(png: ByteArray) {
+        runCatching {
+            imageQueueDir.mkdirs()
+            val hash = Crypto.sha256(png).toHex()
+            val f = File(imageQueueDir, "$hash.png")
+            if (!f.exists()) {
+                val tmp = File(f.path + ".tmp")
+                tmp.writeBytes(png)
+                if (!tmp.renameTo(f)) {
+                    f.delete()
+                    if (!tmp.renameTo(f)) throw IOException("clip queue rename failed")
+                }
+            }
+            val files = imageQueueDir.listFiles { x -> x.name.endsWith(".png") }.orEmpty().sortedBy { it.lastModified() }
+            var bytes = files.sumOf { it.length() }
+            for (old in files) {
+                if (files.size <= 32 && bytes <= 128L * 1024 * 1024) break
+                if (old == f) continue
+                bytes -= old.length()
+                old.delete()
+                File(old.path.removeSuffix(".png") + ".sent").delete()
+            }
+            DaemonLog.i("manual image queued for later LAN delivery")
+        }.onFailure { DaemonLog.w("queue image failed: ${it.message}") }
+    }
+
+    private fun markQueuedSent(hash: String, pcId: String) {
+        runCatching {
+            val png = File(imageQueueDir, "$hash.png")
+            if (!png.isFile) return@runCatching
+            val sidecar = File(imageQueueDir, "$hash.sent")
+            val done = sidecar.takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.toMutableSet()
+                ?: mutableSetOf()
+            done.add(pcId)
+            sidecar.writeText(done.joinToString("\n"))
+            val wanted = synchronized(config) { config.pcs.map { it.id }.toSet() }
+            if (wanted.isNotEmpty() && done.containsAll(wanted)) {
+                png.delete()
+                sidecar.delete()
+            }
+        }.onFailure { DaemonLog.w("queue image ack failed: ${it.message}") }
+    }
+
+    private fun flushQueuedImages(s: Session) {
+        val files = imageQueueDir.listFiles { f -> f.name.endsWith(".png") }.orEmpty().sortedBy { it.lastModified() }
+        for (f in files) {
+            val hash = f.name.removeSuffix(".png")
+            val sidecar = File(imageQueueDir, "$hash.sent")
+            if (sidecar.isFile && pcLine(sidecar).contains(s.pc.id)) continue
+            val png = runCatching { f.readBytes() }.getOrNull() ?: continue
+            if (png.size > MAX_IMAGE) continue
+            runCatching { sendImage(s, Clip.Image(png)) }
+                .onSuccess { markQueuedSent(hash, s.pc.id) }
+                .onFailure { return }
+        }
+    }
+
+    private fun pcLine(f: File): Set<String> =
+        runCatching { f.readLines().filter { it.isNotBlank() }.toSet() }.getOrDefault(emptySet())
 
     private fun sendImage(s: Session, clip: Clip.Image) {
         val id = Crypto.randomId()
@@ -573,13 +715,19 @@ class Engine(
             is Clip.Image -> if (!s.syncImages) return
         }
         lastHash = clip.hash
+        markSync("lan")
         when (clip) {
-            is Clip.Text -> bridge.setText(clip.text)
+            is Clip.Text -> {
+                val viaSystemUi = setClip?.invoke(clip.text) ?: false
+                if (!viaSystemUi) bridge.setText(clip.text)
+            }
             is Clip.Image -> {
                 // Keep it on disk too: the clipboard alone dies with the process, and the
                 // image may be needed again after the app is closed.
                 runCatching { images?.put(clip.png, clip.hash) }
-                bridge.setImage(clip.png) // memory provider: no gallery copy, no storage growth
+                val uri = runCatching { bridge.stageImage(clip.png) }.getOrNull()
+                val viaSystemUi = uri != null && (setImageClip?.invoke(uri) ?: false)
+                if (!viaSystemUi) bridge.setImage(clip.png) // memory provider: no gallery copy
             }
         }
     }
@@ -781,6 +929,7 @@ class Engine(
             sessions.put(pc.id, s)?.close()
             synchronized(config) { pc.rememberHost(host) }
             config.save()
+            flushQueuedImages(s)
             pushStatus()
             return s
         } catch (e: Exception) {

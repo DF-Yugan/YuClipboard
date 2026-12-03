@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
+        <receiver
+            android:name=".debug.DebugDeviceReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="app.syncboard.DEBUG_DEVICE" />
+            </intent-filter>
+        </receiver>
         <!-- Test helper: copies a generated image through a private FileProvider, like a
              gallery app would. am start -n app.syncboard/.debug.CopyImageActivity -->
         <activity

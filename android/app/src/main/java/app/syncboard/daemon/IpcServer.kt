@@ -71,7 +71,7 @@ class IpcServer private constructor(
             val uid = if (fromSelf) appUid() else peerUid(sock.port)
             val owner = fromSelf || (uid != null && isOwner(uid))
             if (!owner && (uid == null || !engine.isClient(uid))) {
-                Log.w(Engine.TAG, "ipc: refused connection from port ${sock.port} (uid $uid)")
+                DaemonLog.w("ipc refused from port ${sock.port} (uid=$uid, fromSelf=$fromSelf)")
                 // Tell an unapproved client why, so it can ask the user to approve it.
                 runCatching { writePlain(out, JSONObject().put("event", "denied")) }
                 return
@@ -111,11 +111,12 @@ class IpcServer private constructor(
                     } else {
                         val raw = ByteArray(size.toInt()).also { input.readFully(it) }
                         val png = ClipboardBridge.toPng(raw, Engine.MAX_IMAGE)
-                        val sent = png?.let { engine.pushImage(it) } ?: 0
+                        val pushed = png?.let { engine.pushImage(it, queueIfOffline = true) }
                         when {
                             png == null -> reply.put("ok", false).put("reason", "无法读取这张图片")
-                            sent == 0 -> reply.put("ok", false).put("reason", "电脑未连接")
-                            else -> reply.put("ok", true).put("pcs", sent)
+                            pushed == null || pushed.sent == 0 && !pushed.queued ->
+                                reply.put("ok", false).put("reason", "电脑未连接")
+                            else -> reply.put("ok", true).put("pcs", pushed.sent).put("queued", pushed.queued)
                         }
                     }
                     writePlain(out, reply)
@@ -182,8 +183,8 @@ class IpcServer private constructor(
             "openOnPc" -> writePlain(out, JSONObject().put("event", "openOnPc").put("pcs", engine.openOnPc(req.optString("url"))))
             "selfUpdate" -> SelfUpdate.start(req.getString("version"), Main.stateDir) { broadcast(it) }
             "stop" -> {
-                broadcast(JSONObject().put("event", "stopping"))
-                Thread { Thread.sleep(200); System.exit(0) }.start()
+                // The engine lives in SystemUI now; the UI must never be able to kill it.
+                writePlain(out, JSONObject().put("event", "stopDenied").put("reason", "同步引擎由系统模块托管"))
             }
         }
     }
@@ -274,6 +275,8 @@ class IpcServer private constructor(
     companion object {
         const val PORT = 53318
         const val VERSION = 1
+        /** Fixed local auth for the module-hosted engine; the socket is loopback-only. */
+        const val LOCAL_TOKEN = "app.syncboard.systemui.engine.v1"
 
         /** Owner uid of the loopback socket whose local port is [clientPort] and peer is us. */
         fun peerUid(clientPort: Int): Int? {

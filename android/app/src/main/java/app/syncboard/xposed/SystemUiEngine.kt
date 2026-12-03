@@ -1,53 +1,151 @@
 package app.syncboard.xposed
 
-import android.content.ClipboardManager
-import android.content.Intent
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Environment
 import android.util.Log
+import app.syncboard.daemon.ClipboardBridge
+import app.syncboard.daemon.Cloud
+import app.syncboard.daemon.Config
+import app.syncboard.daemon.DaemonLog
+import app.syncboard.daemon.Engine
+import app.syncboard.daemon.ImageStore
+import app.syncboard.daemon.IpcServer
+import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 跑在 com.android.systemui 进程里的最小引擎。
- *
- * 当前阶段（P0）只做三件事：
- *  1. 证明模块代码确实被注入并执行（写日志到 SystemUI 私有目录）；
- *  2. 常驻监听剪贴板变化，把文本写入日志（P1 再接到局域网连接上）；
- *  3. 起一个 LocalSocket，供 App 进程查询引擎状态（后续 P2 用）。
- *
- * 约束：所有异常必须吞掉，绝不抛到 SystemUI 主线程。
+ * Hosts the real sync engine in SystemUI. The app is only an IPC client: once it has been
+ * configured it can be closed or killed without stopping clipboard/cloud/SMS/notification work.
  */
 object SystemUiEngine {
     private const val TAG = "YuClipSysUI"
-    private const val SOCKET_NAME = "app.syncboard.sysui"
-    private const val ACTION_CLIP_SYNC = "app.syncboard.CLIP_SYNC"
-    private const val CLIP_FILE = "clip.txt"
+    private const val APP = "app.syncboard"
+    private const val CLOUD_CHANNEL = "yuclipboard-cloud"
 
     @Volatile var appContext: Context? = null
+        private set
     @Volatile private var started = false
     @Volatile private var logFile: File? = null
-    @Volatile private var lastClip: String = ""
+    @Volatile private var engine: Engine? = null
+    @Volatile private var ipc: IpcServer? = null
 
+    @Synchronized
     fun start(context: Context) {
         appContext = context.applicationContext
         if (started) return
         started = true
-        try {
-            logFile = pickLogFile(context)
-            log("engine start, pid=${android.os.Process.myPid()}, uid=${android.os.Process.myUid()}")
-            hookClipboard(context)
-            log("hookClipboard done")
-            startClipPoll(context)
-            log("startClipPoll called")
-            startStatusSocket()
-        } catch (t: Throwable) {
-            log("engine start failed: ${t.javaClass.simpleName}: ${t.message}")
+        logFile = pickLogFile(context)
+        log("engine start, pid=${android.os.Process.myPid()}, uid=${android.os.Process.myUid()}")
+        registerCaptureReceiver(context)
+        Thread({
+            try {
+                startEngine(context)
+            } catch (t: Throwable) {
+                started = false
+                log("engine failed: ${t.javaClass.simpleName}: ${t.message}")
+            }
+        }, "yuclip-engine-host").apply { isDaemon = true }.start()
+    }
+
+    private fun startEngine(context: Context) {
+        DaemonLog.configure(File(context.filesDir, "daemon.log"))
+        Cloud.configureOutbox(File(context.filesDir, "notif-outbox"))
+        val config = Config.load(File(context.filesDir, "engine.json"))
+        val bridge = ClipboardBridge(context)
+        val downloadDir = File(
+            context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+            "SyncBoard",
+        ).apply { mkdirs() }
+
+        var server: IpcServer? = null
+        val appUid = runCatching {
+            context.packageManager.getApplicationInfo(APP, 0).uid
+        }.getOrDefault(-1)
+        val e = Engine(
+            config,
+            bridge,
+            downloadDir,
+            { event -> runCatching { server?.broadcast(event) } },
+            ImageStore(File(context.filesDir, "clip-images")) { config.settings },
+            notify = { title, text -> postPhoneNotification(context, title, text) },
+            appContext = context,
+            systemSide = true,
+        )
+        server = IpcServer.bind({ appUid }, { IpcServer.LOCAL_TOKEN })
+        server.start(e, bridge)
+        ipc = server
+        engine = e
+        e.start()
+        log("sync engine started in SystemUI, appUid=$appUid, port=${IpcServer.PORT}")
+    }
+
+    private fun registerCaptureReceiver(context: Context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.action) {
+                    NotificationCapture.ACTION -> {
+                        val pkg = i.getStringExtra(NotificationCapture.EXTRA_PACKAGE).orEmpty()
+                        val title = i.getStringExtra(NotificationCapture.EXTRA_TITLE).orEmpty()
+                        val text = i.getStringExtra(NotificationCapture.EXTRA_TEXT).orEmpty()
+                        if (pkg.isBlank() || title.isBlank() && text.isBlank()) return
+                        engine?.onNotification(
+                            JSONObject()
+                                .put("pkg", pkg)
+                                .put("title", title.take(200))
+                                .put("text", text.take(2000))
+                                .put("ts", i.getLongExtra(NotificationCapture.EXTRA_TIME, System.currentTimeMillis())),
+                        )
+                    }
+                    SmsCapture.ACTION -> {
+                        val body = i.getStringExtra(SmsCapture.EXTRA_BODY).orEmpty()
+                        if (body.isBlank()) return
+                        engine?.onSms(
+                            i.getStringExtra(SmsCapture.EXTRA_ADDRESS).orEmpty(),
+                            body.take(4000),
+                            i.getLongExtra(SmsCapture.EXTRA_TIME, System.currentTimeMillis()),
+                        )
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(NotificationCapture.ACTION).apply { addAction(SmsCapture.ACTION) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(receiver, filter)
         }
     }
 
-    /** 依次尝试若干可写位置；SystemUI 进程 uid 为 system，私有目录通常可写。 */
+    private fun postPhoneNotification(context: Context, title: String, text: String) {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CLOUD_CHANNEL, "YuClipboard 云端", NotificationManager.IMPORTANCE_HIGH))
+            val n = Notification.Builder(context, CLOUD_CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(title.take(60))
+                .setContentText(text.take(300))
+                .setStyle(Notification.BigTextStyle().bigText(text.take(400)))
+                .setAutoCancel(true)
+                .addExtras(android.os.Bundle().apply {
+                    putBoolean(NotificationCapture.EXTRA_INTERNAL, true)
+                })
+                .build()
+            nm.notify(title.hashCode(), n)
+        }.onFailure { log("phone notification failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    /** Try SystemUI-private storage first; a diagnostic mirror is only a last resort. */
     private fun pickLogFile(context: Context): File? {
         val candidates = listOf(
             File(context.filesDir, "yuclipboard.log"),
@@ -60,106 +158,10 @@ object SystemUiEngine {
                 f.appendText("")
                 return f
             } catch (_: Throwable) {
-                // 继续尝试下一个
             }
         }
         return null
     }
-
-    private fun hookClipboard(context: Context) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        cm.addPrimaryClipChangedListener {
-            try {
-                val text = clipboardText(context, cm.primaryClip)
-                    ?: return@addPrimaryClipChangedListener
-                if (text == lastClip) return@addPrimaryClipChangedListener
-                lastClip = text
-                log("clip: ${text.take(120)}")
-                pushClip(context, text)
-            } catch (t: Throwable) {
-                log("clip error: ${t.javaClass.simpleName}: ${t.message}")
-            }
-        }
-    }
-
-    /** 只认纯文本：图片和文件走 ACTION_CLIP_IMAGE，二进制内容不能当文字转发。 */
-    private fun clipboardText(ctx: Context, clip: android.content.ClipData?): String? {
-        if (clip == null || clip.itemCount == 0) return null
-        val item = clip.getItemAt(0)
-        if (item.uri != null) return null
-        val text = item.text?.toString() ?: item.htmlText ?: return null
-        if (text.isEmpty() || text.length > 20000) return null
-        for (ch in text) {
-            if (ch.code < 32 && ch != '\n' && ch != '\r' && ch != '\t') return null
-        }
-        return text
-    }
-
-    /** 有的 ROM 不回调监听器，兜底每 1.5 秒轮询一次。 */
-    private fun startClipPoll(context: Context) {
-        Thread {
-            log("clip poll thread started")
-            while (true) {
-                try {
-                    Thread.sleep(1500)
-                    val ctx = appContext ?: continue
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val text = clipboardText(ctx, cm.primaryClip)
-                    if (text == null || text == lastClip) continue
-                    lastClip = text
-                    log("clip poll: ${text.take(80)}")
-                    pushClip(ctx, text)
-                } catch (_: Throwable) {
-                }
-            }
-        }.also { it.isDaemon = true }.start()
-    }
-
-    /** 把新剪贴板内容推给 SyncBoard（后台读剪贴板只有 system 进程做得到）。 */
-    private fun pushClip(context: Context, text: String) {
-        runCatching {
-            java.io.File(context.filesDir, CLIP_FILE).writeText(text)
-        }.onFailure { log("clip file write failed: ${it.message}") }
-        try {
-            context.sendBroadcast(
-                Intent(ACTION_CLIP_SYNC).putExtra("text", text),
-            )
-            log("clip sync sent: ${text.length} chars")
-        } catch (t: Throwable) {
-            log("clip sync failed: ${t.javaClass.simpleName}: ${t.message}")
-        }
-    }
-
-    /** App 打开时连这里，拿引擎状态。P0 只回一行 JSON。 */
-    private fun startStatusSocket() {
-        Thread {
-            try {
-                val server = android.net.LocalServerSocket(SOCKET_NAME)
-                while (!Thread.currentThread().isInterrupted) {
-                    val socket = try {
-                        server.accept()
-                    } catch (t: Throwable) {
-                        log("socket accept failed: ${t.message}")
-                        break
-                    }
-                    try {
-                        socket.getOutputStream().bufferedWriter().use { w ->
-                            w.write("{\"ok\":true,\"last\":\"${escape(lastClip.take(80))}\"}")
-                            w.write("\n")
-                            w.flush()
-                        }
-                    } catch (_: Throwable) {
-                    } finally {
-                        try { socket.close() } catch (_: Throwable) {}
-                    }
-                }
-            } catch (t: Throwable) {
-                log("socket server failed: ${t.javaClass.simpleName}: ${t.message}")
-            }
-        }.also { it.isDaemon = true }.start()
-    }
-
-    private fun escape(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
 
     fun log(msg: String) {
         val line = "${SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date())} $msg"

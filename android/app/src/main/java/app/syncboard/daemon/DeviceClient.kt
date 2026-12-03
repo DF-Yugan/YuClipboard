@@ -36,6 +36,19 @@ object DeviceClient {
         }
     }
 
+    /** Writes a text clip through SystemUI (the app cannot do it in the background). */
+    fun setClip(ctx: Context, text: String): Boolean =
+        send(ctx, JSONObject().put("op", "clip").put("text", text))
+
+    /**
+     * Puts an image on the clipboard through SystemUI, by the content:// URI our own
+     * [app.syncboard.ipc.ClipProvider] already serves. The app process cannot set the
+     * clipboard in the background; the module can, and the clipboard grants the pasting
+     * app read access to the URI.
+     */
+    fun setClipUri(ctx: Context, uri: String): Boolean =
+        send(ctx, JSONObject().put("op", "clipuri").put("uri", uri))
+
     private fun ensureRegistered(ctx: Context) {
         if (registered) return
         synchronized(this) {
@@ -68,8 +81,7 @@ object DeviceClient {
     }
 
     /** Runs [req] in SystemUI; throws [OpError] on timeout so the caller can fall back. */
-    fun run(ctx: Context, req: JSONObject): JSONObject {
-        ensureRegistered(ctx)
+    fun run(ctx: Context, req: JSONObject): JSONObject {        ensureRegistered(ctx)
         val rid = java.util.UUID.randomUUID().toString()
         val f = CompletableFuture<JSONObject>()
         waiters[rid] = f

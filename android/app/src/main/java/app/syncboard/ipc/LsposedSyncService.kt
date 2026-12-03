@@ -167,7 +167,8 @@ class LsposedSyncService : Service() {
                 notify = { t, x -> postCloud(t, x) },
                 setClip = { text ->
                     DeviceClient.send(this, org.json.JSONObject().put("op", "clip").put("text", text))
-                })
+                },
+                setImageClip = { uri -> DeviceClient.setClipUri(this, uri) })
             val token = java.util.UUID.randomUUID().toString()
             localToken = token
             server = IpcServer.bind({ Process.myUid() }) { localToken }
@@ -204,7 +205,7 @@ class LsposedSyncService : Service() {
         const val ACTION_CLIP_IMAGE = "app.syncboard.CLIP_IMAGE"
         @Volatile private var engineRef: Engine? = null
         /** Shared secret for in-process IPC; Android hides /proc/net/tcp from apps. */
-        @Volatile var localToken: String? = null
+        @Volatile var localToken: String? = IpcServer.LOCAL_TOKEN
         @Volatile private var started = false
         fun start(ctx: Context) {
             if (started) return

@@ -47,17 +47,6 @@
                 android:resource="@xml/update_paths" />
         </provider>
 
-        <!-- 手机通知同步 (off by default); the phone service grants it notification access. -->
-        <service
-            android:name=".ipc.NotifListener"
-            android:exported="true"
-            android:label="SyncBoard 通知同步"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
         <service
             android:name=".ui.SendService"
             android:exported="false"
@@ -145,19 +134,6 @@
             </intent-filter>
         </service>
 
-        <service
-            android:name=".ipc.Recovery$Job"
-            android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <receiver
-            android:name=".ipc.Recovery$BootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-            </intent-filter>
-        </receiver>
-
         <receiver
             android:name=".ipc.CloudNotifyReceiver"
             android:exported="true">
@@ -176,12 +152,8 @@
         <provider
             android:name=".ipc.ClipProvider"
             android:authorities="app.syncboard.clip"
-            android:exported="true" />
-        <service
-            android:name=".ipc.LsposedSyncService"
             android:exported="true"
-            android:foregroundServiceType="dataSync" />
-
+            android:grantUriPermissions="true" />
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription" android:value="YuClipboard: LSPosed clipboard bridge (SystemUI)" />
         <meta-data android:name="xposedminversion" android:value="93" />

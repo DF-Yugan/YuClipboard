@@ -75,7 +75,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.isNavigationBarContrastEnforced = false
         client = DaemonClient(applicationContext)
-        app.syncboard.ipc.LsposedSyncService.start(applicationContext)
         val scanAtStart = intent?.getBooleanExtra(EXTRA_SCAN, false) == true
         setContent {
             var mode by remember { mutableStateOf(AppPrefs.theme(this)) }
@@ -327,6 +326,24 @@ private fun HomeScreen(
                     },
                     fontSize = 14.sp, color = p.muted, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp),
                 )
+                val lastAt = st.optLong("lastSyncAt", 0L)
+                if (lastAt > 0L) {
+                    val channel = when (st.optString("lastSyncChannel")) {
+                        "lan" -> "局域网"
+                        "cloud" -> "云端"
+                        else -> "未知通道"
+                    }
+                    val time = runCatching {
+                        java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                            .format(java.util.Date(lastAt))
+                    }.getOrDefault("")
+                    Text(
+                        "最近同步 $time · $channel",
+                        fontSize = 12.sp,
+                        color = p.muted,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
                 Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Gap) {
                     InkButton("发送文件", Modifier.weight(1f), enabled = online.isNotEmpty()) { pickFiles.launch(arrayOf("*/*")) }
                     LineButton("添加电脑", Modifier.weight(1f)) { showAdd = true }
@@ -822,17 +839,10 @@ private fun SettingsScreen(
             Text(if (on) "在线" else "离线", fontSize = 12.sp, color = LocalPalette.current.muted)
         })
         Group {
-            val enabled = cloud?.optBoolean("enabled") == true
             val bound = cloud?.optBoolean("bound") == true
-            ToggleRow("开启云端中继", enabled,
-                "不在同一 Wi-Fi 时，手机通知经服务器转到电脑（只传文字，图片和文件仍用局域网）") { on ->
-                if (on && !bound) bindCloud = true
-                else cloudCmd("action" to "set", "settings" to JSONObject().put("cloudEnabled", on))
-            }
-            Divider()
             ActionRow(
-                if (bound) "已绑定这台手机" else "绑定这台手机",
-                if (!bound) "在 status.df-yugan.online 查看 6 位绑定码，10 分钟内有效"
+                if (bound) "云端业务已启用" else "绑定这台手机",
+                if (!bound) "绑定后在 status.df-yugan.online 查看 6 位绑定码，10 分钟内有效"
                 else cloud?.optString("device").orEmpty(),
             ) { bindCloud = true }
             Divider()
@@ -851,6 +861,23 @@ private fun SettingsScreen(
             ToggleRow("同步 QQ 邮箱", cloud?.optBoolean("mail") == true,
                 "邮件摘要推送到电脑和手机，验证码邮件会写两端剪贴板") {
                 cloudCmd("action" to "set", "settings" to JSONObject().put("cloudMail", it))
+            }
+            Divider()
+            ToggleRow("邮件免打扰", cloud?.optBoolean("mailQuiet") == true,
+                "静默时段仍保存摘要，但不弹通知、不自动写验证码") {
+                cloudCmd("action" to "set", "settings" to JSONObject().put("mailQuiet", it))
+            }
+            if (cloud?.optBoolean("mailQuiet") == true) {
+                val start = cloud?.optInt("mailQuietStart", 22) ?: 22
+                Divider()
+                ActionRow("静默开始", "${start.toString().padStart(2, '0')}:00") {
+                    cloudCmd("action" to "set", "settings" to JSONObject().put("mailQuietStart", (start + 1) % 24))
+                }
+                val end = cloud?.optInt("mailQuietEnd", 8) ?: 8
+                Divider()
+                ActionRow("静默结束", "${end.toString().padStart(2, '0')}:00") {
+                    cloudCmd("action" to "set", "settings" to JSONObject().put("mailQuietEnd", (end + 1) % 24))
+                }
             }
             Divider()
             ActionRow("云端历史", "查看服务器上保存的通知与邮件摘要") { cloudCmd("action" to "history") }

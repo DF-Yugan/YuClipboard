@@ -62,12 +62,12 @@ object Main {
             ImageStore(File(stateDir, "clip")) { config.settings },
             setClip = { text ->
                 DeviceClient.send(ctx, JSONObject().put("op", "clip").put("text", text))
-            })
+            },
+            setImageClip = { uri -> DeviceClient.setClipUri(ctx, uri) })
         ipc.start(engine, bridge)
         engine.start()
         pairUri?.let { engine.pairQr(it, viaAdb = true) }
         watchApk()
-        watchModuleClip(engine)
         println("SyncBoard daemon running, pid ${Process.myPid()}")
         Log.i(Engine.TAG, "daemon started, pid ${Process.myPid()}")
         Looper.loop()

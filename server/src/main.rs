@@ -202,6 +202,10 @@ fn on_mail(state: &AppState, subject: &str, from: &str, text: &str) {
             return;
         }
     };
+    if mail_quiet_now(state) {
+        tracing::info!(id, "mail notification stored during quiet hours");
+        return;
+    }
     let devices = state.store.all_devices().unwrap_or_default();
     if devices.is_empty() {
         tracing::info!(id, "mail notification stored (no devices)");
@@ -222,6 +226,41 @@ fn on_mail(state: &AppState, subject: &str, from: &str, text: &str) {
         }
     }
     tracing::info!(id, devices = devices.len(), "mail notification pushed");
+}
+
+/// Quiet hours use China Standard Time (UTC+8), independent of the VPS timezone.
+fn mail_quiet_now(state: &AppState) -> bool {
+    let enabled = state
+        .store
+        .setting("mail_quiet")
+        .ok()
+        .flatten()
+        .map(|v| v == "1")
+        .unwrap_or(false);
+    if !enabled {
+        return false;
+    }
+    let hour = |key: &str, fallback: i64| {
+        state
+            .store
+            .setting(key)
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(fallback)
+            .clamp(0, 23)
+    };
+    let start = hour("mail_quiet_start", 22);
+    let end = hour("mail_quiet_end", 8);
+    if start == end {
+        return false;
+    }
+    let local_hour = ((store::now_ms() + 8 * 3_600_000) / 3_600_000).rem_euclid(24);
+    if start < end {
+        local_hour >= start && local_hour < end
+    } else {
+        local_hour >= start || local_hour < end
+    }
 }
 
 async fn shutdown_signal() {

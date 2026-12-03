@@ -4,11 +4,14 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.app.KeyguardManager
 import android.util.Log
 import app.syncboard.proto.Crypto
 import java.io.ByteArrayOutputStream
@@ -44,6 +47,8 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
     private val externalQueue = java.util.concurrent.ConcurrentLinkedQueue<Clip>()
     private val externalListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     @Volatile private var lastSetText: String? = null
+    private val pendingWrites = ArrayDeque<ClipData>()
+    @Volatile private var pendingReceiverRegistered = false
 
     /** LSPosed module saw a new clip; wake the engine. */
     fun inject(clip: Clip) {
@@ -119,7 +124,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
 
     fun setText(text: String) {
         lastSetText = text
-        main.post { cm.setPrimaryClip(ClipData.newPlainText(LABEL, text)) }
+        postClip(ClipData.newPlainText(LABEL, text))
     }
 
     @Volatile private var ownUri: Uri? = null
@@ -131,16 +136,11 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
      */
     fun setMediaImage(uri: Uri, mime: String) {
         ownUri = uri
-        // Start from ClipData.newUri (the shape input methods and QQ's paste menu expect) and
-        // widen the description to image/* so apps that test hasMimeType("image/*") accept it.
-        val base = ClipData.newUri(ctx.contentResolver, LABEL, uri)
-        val mimes = buildList {
-            for (i in 0 until base.description.mimeTypeCount) add(base.description.getMimeType(i))
-            add("image/*")
-            if (mime.isNotEmpty()) add(mime)
-        }.distinct().toTypedArray()
-        val clip = ClipData(ClipDescription(LABEL, mimes), base.getItemAt(0))
-        main.post { cm.setPrimaryClip(clip) }
+        // QQ's paste path is the system-native image preview. Keep the exact ClipData shape
+        // produced by copying an image from Gallery; a custom description breaks that overlay.
+        val clip = ClipData.newUri(ctx.contentResolver, LABEL, uri)
+        postClip(clip)
+        grantImageRead(uri)
     }
 
     /** The MediaStore URI and type of a file under shared storage, if it is indexed yet. */
@@ -161,16 +161,20 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
      * images does not keep growing storage.
      */
     fun setImageRobust(png: ByteArray) {
-        val uri = runCatching { writeSlot(png) }.getOrNull()
-        if (uri != null) setMediaImage(uri, "image/png") else setImage(png)
+        val uri = runCatching { writeSlot(png) }
+            .onFailure { DaemonLog.w("MediaStore clipboard image failed: ${it.message}") }
+            .getOrNull()
+        if (uri != null) setMediaImage(uri, "image/jpeg") else setImageMemory(png)
     }
 
     private fun writeSlot(png: ByteArray): Uri? {
         val resolver = ctx.contentResolver
+        val jpeg = toJpeg(png) ?: return null
         val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val idCol = arrayOf(android.provider.BaseColumns._ID)
         val nameSel = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=?"
         val dirSel = "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        // A normal Images collection URI is what WeChat/QQ accept on HyperOS.
         val dir = "Pictures/YuClipboard/"
         val existing = resolver.query(collection, idCol, "$nameSel AND $dirSel", arrayOf(SLOT_NAME, dir), null)
             ?.use { if (it.moveToFirst()) it.getLong(0) else null }
@@ -182,16 +186,16 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         } else {
             resolver.insert(collection, android.content.ContentValues().apply {
                 put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, SLOT_NAME)
-                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
                 put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, dir)
                 put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
             }) ?: return null
         }
         resolver.update(target, pending, null, null)
-        resolver.openOutputStream(target, "wt")?.use { it.write(png) } ?: return null
+        resolver.openOutputStream(target, "wt")?.use { it.write(jpeg) } ?: return null
         resolver.update(target, android.content.ContentValues().apply {
             put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
-            put(android.provider.MediaStore.MediaColumns.SIZE, png.size)
+            put(android.provider.MediaStore.MediaColumns.SIZE, jpeg.size)
         }, null, null)
         // Drop files written by earlier versions (one per paste).
         runCatching {
@@ -201,47 +205,184 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         return target
     }
 
+    /**
+     * Writes [png] into the private cache and returns the content:// URI the module should put
+     * on the clipboard. Keeping it on disk is what lets QQ/WeChat read it after the write.
+     */
+    fun stageImage(png: ByteArray): String {
+        val dir = java.io.File(ctx.filesDir, "clip").apply { mkdirs() }
+        val name = "clip-${Crypto.randomId()}.png"
+        dir.listFiles()?.forEach { it.delete() }
+        val f = java.io.File(dir, name)
+        f.writeBytes(png)
+        image = name to png
+        return "content://$PROVIDER_AUTHORITY/$name"
+    }
+
     fun setImage(png: ByteArray) {
+        setImageRobust(png)
+    }
+
+    private fun setImageMemory(png: ByteArray) {
         val name = "clip-${Crypto.randomId()}.png"
         image = name to png
         val uri = Uri.parse("content://$PROVIDER_AUTHORITY/$name")
-        val clip = ClipData(ClipDescription(LABEL, arrayOf("image/png")), ClipData.Item(uri))
-        main.post { cm.setPrimaryClip(clip) }
+        val clip = ClipData(ClipDescription(LABEL, arrayOf("image/png", "image/*")), ClipData.Item(uri))
+        postClip(clip)
+    }
+
+    private fun grantImageRead(uri: Uri) {
+        for (pkg in GRANT_PACKAGES) {
+            runCatching { ctx.grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        }
+    }
+
+    private fun toJpeg(png: ByteArray): ByteArray? = runCatching {
+        val bitmap = BitmapFactory.decodeByteArray(png, 0, png.size) ?: return@runCatching null
+        ByteArrayOutputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            bitmap.recycle()
+            out.toByteArray()
+        }
+    }.getOrNull()
+
+    /**
+     * HyperOS silently drops clipboard writes while locked/asleep, including system uid.
+     * Queue every write in order and replay only after the device is interactive and unlocked.
+     */
+    private fun postClip(clip: ClipData) {
+        main.post {
+            if (!canWriteNow()) {
+                synchronized(pendingWrites) {
+                    pendingWrites.addLast(clip)
+                    while (pendingWrites.size > 32) pendingWrites.removeFirst()
+                }
+                ensurePendingReceiver()
+                Log.i(TAG, "clipboard write deferred until unlock")
+                return@post
+            }
+            writeNow(clip, 0)
+        }
+    }
+
+    private fun writeNow(clip: ClipData, attempt: Int) {
+        if (!canWriteNow()) {
+            synchronized(pendingWrites) { pendingWrites.addFirst(clip) }
+            ensurePendingReceiver()
+            return
+        }
+        runCatching { cm.setPrimaryClip(clip) }
+            .onFailure { Log.w(TAG, "clipboard write threw", it) }
+        val item = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        val expectedText = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        val expectedUri = clip.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        val applied = when {
+            expectedText != null -> item?.text?.toString() == expectedText
+            expectedUri != null -> item?.uri == expectedUri
+            else -> true
+        }
+        if (!applied && attempt < 1) {
+            Log.w(TAG, "clipboard write not applied, retrying once")
+            main.postDelayed({ writeNow(clip, attempt + 1) }, 600)
+        } else if (!applied) {
+            Log.w(TAG, "clipboard write still not applied after retry")
+        }
+    }
+
+    private fun canWriteNow(): Boolean {
+        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return km?.isKeyguardLocked != true && pm?.isInteractive != false
+    }
+
+    private fun ensurePendingReceiver() {
+        if (pendingReceiverRegistered) return
+        synchronized(this) {
+            if (pendingReceiverRegistered) return
+            val r = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    main.postDelayed({ drainPending() }, 500)
+                }
+            }
+            val filter = android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_USER_PRESENT)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(r, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                ctx.registerReceiver(r, filter)
+            }
+            pendingReceiverRegistered = true
+        }
+    }
+
+    private fun drainPending() {
+        if (!canWriteNow()) return
+        while (true) {
+            val next = synchronized(pendingWrites) {
+                if (pendingWrites.isEmpty()) null else pendingWrites.removeFirst()
+            } ?: return
+            writeNow(next, 0)
+        }
     }
 
     /** `content read` runs as shell, which the clipboard granted access to the URI. */
-    private fun readImage(uri: Uri, max: Int): ByteArray? = try {
-        val p = ProcessBuilder("content", "read", "--uri", uri.toString()).start()
-        val bytes = p.inputStream.use { input ->
-            val out = ByteArrayOutputStream()
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buf)
-                if (n < 0) break
-                out.write(buf, 0, n)
-                if (out.size() > MAX_RAW_IMAGE) return@use null
+    private fun readImage(uri: Uri, max: Int): ByteArray? {
+        return try {
+            // SystemUI runs with system uid and clipboard grants it direct provider access.
+            // The shell helper below remains the fallback for foreground/service processes.
+            val direct = runCatching {
+                resolver.openInputStream(uri)?.use { input ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (out.size() > MAX_RAW_IMAGE) return@use null
+                    }
+                    out.toByteArray()
+                }
+            }.getOrNull()
+            if (direct != null && direct.isNotEmpty()) {
+                Log.d(TAG, "read ${direct.size} bytes from ${uri.authority} directly")
+                return toPng(direct, max)
             }
-            out.toByteArray()
+            val p = ProcessBuilder("content", "read", "--uri", uri.toString()).start()
+            val bytes = p.inputStream.use { input ->
+                val out = ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                    if (out.size() > MAX_RAW_IMAGE) return@use null
+                }
+                out.toByteArray()
+            }
+            val err = p.errorStream.bufferedReader().readText().trim()
+            val code = p.waitFor()
+            when {
+                bytes == null -> { Log.w(TAG, "image from ${uri.authority} is over ${MAX_RAW_IMAGE / 1048576} MB, skipped"); null }
+                bytes.isEmpty() -> { Log.w(TAG, "content read ${uri.authority} failed (exit $code): ${err.take(200)}"); null }
+                else -> { Log.d(TAG, "read ${bytes.size} bytes from ${uri.authority}"); toPng(bytes, max) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "reading image from ${uri.authority} failed", e)
+            null
         }
-        val err = p.errorStream.bufferedReader().readText().trim()
-        val code = p.waitFor()
-        when {
-            bytes == null -> { Log.w(TAG, "image from ${uri.authority} is over ${MAX_RAW_IMAGE / 1048576} MB, skipped"); null }
-            bytes.isEmpty() -> { Log.w(TAG, "content read ${uri.authority} failed (exit $code): ${err.take(200)}"); null }
-            else -> { Log.d(TAG, "read ${bytes.size} bytes from ${uri.authority}"); toPng(bytes, max) }
-        }
-    } catch (e: Exception) {
-        Log.w(TAG, "reading image from ${uri.authority} failed", e)
-        null
     }
 
     companion object {
         const val LABEL = "SyncBoard"
-        const val SLOT_NAME = "yuclip-clipboard.png"
+        const val SLOT_NAME = "yuclip-clipboard.jpg"
         const val PROVIDER_AUTHORITY = "app.syncboard.clip"
         private const val ACTION_CLIP_SYNC = "app.syncboard.CLIP_SYNC"
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"
         private const val TAG = "SyncBoard"
+        private val GRANT_PACKAGES = listOf("com.tencent.mm", "com.tencent.mobileqq")
         private val PNG_MAGIC = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
 
         /** Largest encoded image we accept before decoding (photos can be big JPEGs). */

@@ -2,6 +2,7 @@ package app.syncboard.xposed
 
 import android.content.BroadcastReceiver
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -51,7 +52,7 @@ object DeviceOpsModule {
                 SystemUiEngine.log("device op ${req.optString("op")} failed: ${it.message}")
                 JSONObject().put("ok", false).put("error", it.message ?: it.javaClass.simpleName)
             }
-            SystemUiEngine.log("device op ${req.optString("op")} done: ${res.toString().take(160)}")
+            SystemUiEngine.log("device op ${req.optString("op")} done: ${res.toString().take(1200)}")
             runCatching {
                 c.sendBroadcast(
                     Intent(ACTION_RES).setPackage("app.syncboard")
@@ -67,6 +68,8 @@ object DeviceOpsModule {
         "open" -> open(ctx, req.optString("url"))
         "clip" -> setClip(ctx, req.optString("text"))
         "clipread" -> readClip(ctx)
+        "clipimage" -> setImageClip(ctx, req.optString("path"))
+        "clipuri" -> setUriClip(ctx, req.optString("uri"))
         else -> throw IllegalArgumentException("不支持")
     }
 
@@ -77,6 +80,7 @@ object DeviceOpsModule {
      */
     private fun setClip(ctx: Context, text: String): JSONObject {
         if (text.isEmpty()) throw IllegalArgumentException("空内容")
+        if (locked(ctx)) return queueWhileLocked(ctx, text = text, imagePath = null)
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: throw IllegalStateException("没有剪贴板")
         // 同步写：只有写在本线程才能立刻回读，确认 HyperOS 没把写入丢掉。
@@ -97,10 +101,151 @@ object DeviceOpsModule {
     private fun readClip(ctx: Context): JSONObject {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: throw IllegalStateException("没有剪贴板")
-        val text = runCatching {
-            cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
-        }.getOrNull().orEmpty()
-        return JSONObject().put("ok", true).put("text", text.take(60))
+        val clip = runCatching { cm.primaryClip?.takeIf { it.itemCount > 0 } }.getOrNull()
+        val item = runCatching { clip?.getItemAt(0) }.getOrNull()
+        val uri = runCatching { item?.uri?.toString() }.getOrNull().orEmpty()
+        val text = if (uri.isEmpty()) {
+            runCatching { item?.coerceToText(ctx)?.toString() }.getOrNull().orEmpty()
+        } else ""
+        val types = runCatching {
+            (0 until (clip?.description?.mimeTypeCount ?: 0)).map { clip!!.description.getMimeType(it) }
+        }.getOrDefault(emptyList())
+        val uriObj = item?.uri
+        val providerType = uriObj?.let { runCatching { ctx.contentResolver.getType(it) }.getOrNull() }.orEmpty()
+        val meta = if (uriObj != null) {
+            runCatching {
+                ctx.contentResolver.query(
+                    uriObj,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE),
+                    null, null, null,
+                )?.use { c ->
+                    if (c.moveToFirst()) JSONObject()
+                        .put("name", c.getString(0).orEmpty())
+                        .put("size", c.getLong(1))
+                    else null
+                }
+            }.getOrNull() ?: JSONObject()
+        } else JSONObject()
+        val extras = JSONObject()
+        clip?.description?.extras?.keySet()?.forEach { key ->
+            extras.put(key, clip.description.extras.get(key)?.toString().orEmpty())
+        }
+        return JSONObject().put("ok", true).put("text", text.take(60)).put("uri", uri)
+            .put("mime", types.firstOrNull().orEmpty())
+            .put("mimeTypes", org.json.JSONArray(types))
+            .put("label", clip?.description?.label?.toString().orEmpty())
+            .put("providerType", providerType)
+            .put("meta", meta)
+            .put("extras", extras)
+    }
+
+    /**
+     * Puts an image on the clipboard: imports the file into MediaStore (so the URI outlives this
+     * call) and sets a content:// URI clip, which is what WeChat/QQ accept when pasting.
+     */
+    private fun setImageClip(ctx: Context, path: String): JSONObject {
+        if (path.isEmpty()) throw IllegalArgumentException("空路径")
+        if (locked(ctx)) return queueWhileLocked(ctx, text = null, imagePath = path)
+        val file = java.io.File(path)
+        if (!file.canRead()) throw IllegalStateException("读不到图片")
+        val resolver = ctx.contentResolver
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "clip-${System.currentTimeMillis()}.png")
+            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/YuClipboard")
+            put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("相册插入失败")
+        runCatching {
+            resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+        }.onFailure {
+            runCatching { resolver.delete(uri, null, null) }
+            throw it
+        }
+        values.clear()
+        values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: throw IllegalStateException("没有剪贴板")
+        val err = runCatching { cm.setPrimaryClip(ClipData.newUri(resolver, "SyncBoard", uri)) }.exceptionOrNull()
+        if (err != null) {
+            SystemUiEngine.log("set image clip failed: ${err.message}")
+            return JSONObject().put("ok", false).put("error", err.message ?: err.javaClass.simpleName)
+        }
+        SystemUiEngine.log("set image clip: $uri")
+        return JSONObject().put("ok", true).put("uri", uri.toString())
+    }
+
+
+    /**
+     * Puts an image on the clipboard from SystemUI, by the content:// URI the app already serves
+     * (its private cache). HyperOS denies background `setPrimaryClip` to the app process, and a
+     * MediaStore copy would leave a second file behind; the provider grants the pasting app
+     * temporary read access through the clipboard itself.
+     */
+    private fun setUriClip(ctx: Context, uriText: String): JSONObject {
+        if (uriText.isEmpty()) throw IllegalArgumentException("空 URI")
+        if (locked(ctx)) return queueWhileLocked(ctx, text = null, imagePath = "@uri:" + uriText)
+        val uri = android.net.Uri.parse(uriText)
+        val resolver = ctx.contentResolver
+        val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: "image/png"
+        val base = ClipData.newUri(resolver, "SyncBoard", uri)
+        val mimes = buildList {
+            for (i in 0 until base.description.mimeTypeCount) add(base.description.getMimeType(i))
+            add("image/*")
+            if (mime.isNotEmpty()) add(mime)
+        }.distinct().toTypedArray()
+        val clip = ClipData(ClipDescription("SyncBoard", mimes), base.getItemAt(0))
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: throw IllegalStateException("没有剪贴板")
+        val err = runCatching { cm.setPrimaryClip(clip) }.exceptionOrNull()
+        if (err != null) {
+            SystemUiEngine.log("set uri clip failed: ${err.message}")
+            return JSONObject().put("ok", false).put("error", err.message ?: err.javaClass.simpleName)
+        }
+        SystemUiEngine.log("set uri clip: $uri")
+        return JSONObject().put("ok", true).put("uri", uri.toString())
+    }
+
+    /** HyperOS silently drops clipboard writes while the screen is locked, so queue them. */
+    private fun locked(ctx: Context): Boolean {
+        val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        return km?.isKeyguardLocked == true || pm?.isInteractive == false
+    }
+
+    @Volatile private var pendingText: String? = null
+    @Volatile private var pendingImage: String? = null
+    @Volatile private var pendingRegistered = false
+
+    private fun queueWhileLocked(ctx: Context, text: String?, imagePath: String?): JSONObject {
+        if (!pendingRegistered) {
+            pendingRegistered = true
+            runCatching {
+                val r = object : android.content.BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        val t = pendingText.also { pendingText = null }
+                        val p = pendingImage.also { pendingImage = null }
+                        runCatching { if (t != null) setClip(c, t) }
+                            .onFailure { SystemUiEngine.log("deferred clip failed: ${it.message}") }
+                        runCatching {
+                            if (p != null) {
+                                if (p.startsWith("@uri:")) setUriClip(c, p.removePrefix("@uri:")) else setImageClip(c, p)
+                            }
+                        }
+                            .onFailure { SystemUiEngine.log("deferred image failed: ${it.message}") }
+                    }
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 33)
+                    ctx.registerReceiver(r, android.content.IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_EXPORTED)
+                else @Suppress("UnspecifiedRegisterReceiverFlag")
+                    ctx.registerReceiver(r, android.content.IntentFilter(Intent.ACTION_USER_PRESENT))
+            }.onFailure { SystemUiEngine.log("pending clip receiver failed: ${it.message}") }
+        }
+        if (text != null) pendingText = text else pendingImage = imagePath
+        SystemUiEngine.log("clip deferred until unlock")
+        return JSONObject().put("ok", true).put("deferred", true)
     }
 
     private fun ok() = JSONObject().put("ok", true)

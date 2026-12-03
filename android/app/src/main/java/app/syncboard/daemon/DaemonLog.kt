@@ -21,6 +21,15 @@ object DaemonLog {
     /** Where this process last managed to write, decided once per process. */
     @Volatile private var target: File? = null
 
+    /** SystemUI supplies its own private log target before starting the engine. */
+    fun configure(file: File) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            file.appendText("")
+            target = file
+        }
+    }
+
     private fun candidates(): List<File> = listOf(
         File(Main.stateDir, "daemon.log"),
         runCatching { File(ShellContext.init().filesDir, "daemon.log") }.getOrNull(),
