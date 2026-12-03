@@ -15,6 +15,7 @@ import android.app.KeyguardManager
 import android.util.Log
 import app.syncboard.proto.Crypto
 import java.io.ByteArrayOutputStream
+import java.io.File
 
 /** Local clipboard content, as seen by the sync engine. */
 sealed class Clip {
@@ -165,6 +166,59 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
             .onFailure { DaemonLog.w("MediaStore clipboard image failed: ${it.message}") }
             .getOrNull()
         if (uri != null) setMediaImage(uri, "image/jpeg") else setImageMemory(png)
+    }
+
+    /**
+     * Imports a received screenshot into a normal MediaStore image album. Gallery
+     * apps, WeChat and QQ can then discover and share it directly.
+     */
+    fun importGalleryImage(source: File, displayName: String, album: String, retainDays: Int): String? {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) return null
+        val resolver = ctx.contentResolver
+        val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val safeAlbum = album.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "SyncBoard" }
+        val relativePath = "Pictures/$safeAlbum/"
+        val safeName = displayName.substringAfterLast('/').substringAfterLast('\\').ifBlank { "image.png" }
+        val mime = when (safeName.substringAfterLast('.', "").lowercase()) {
+            "jpg", "jpeg" -> "image/jpeg"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            else -> "image/png"
+        }
+        val values = android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values) ?: return null
+        return try {
+            resolver.openOutputStream(uri, "w")?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output) }
+            } ?: throw java.io.IOException("cannot open MediaStore output")
+            resolver.update(uri, android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                put(android.provider.MediaStore.MediaColumns.SIZE, source.length())
+            }, null, null)
+            cleanupGallery(relativePath, retainDays)
+            uri.toString()
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            DaemonLog.w("gallery import failed for $safeName: ${e.message}")
+            null
+        }
+    }
+
+    fun cleanupGallery(relativePath: String, retainDays: Int) {
+        if (retainDays <= 0) return
+        val cutoff = System.currentTimeMillis() / 1000 - retainDays.toLong() * 24 * 3600
+        runCatching {
+            ctx.contentResolver.delete(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${android.provider.MediaStore.MediaColumns.DATE_ADDED}<?",
+                arrayOf(relativePath, cutoff.toString()),
+            )
+        }.onFailure { DaemonLog.w("gallery cleanup failed: ${it.message}") }
     }
 
     private fun writeSlot(png: ByteArray): Uri? {

@@ -63,6 +63,7 @@ object SystemUiEngine {
         Cloud.configureOutbox(File(context.filesDir, "notif-outbox"))
         val config = Config.load(File(context.filesDir, "engine.json"))
         val bridge = ClipboardBridge(context)
+        runCatching { bridge.cleanupGallery("Pictures/SyncBoard/", config.settings.imageRetainDays) }
         val privateDownloadDir = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
             "SyncBoard",
@@ -132,7 +133,7 @@ object SystemUiEngine {
     private fun postPhoneNotification(context: Context, title: String, text: String) {
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
-            val file = title == "文件已接收"
+            val file = title == "文件已接收" || title == "截图已同步"
             val channel = if (file) FILES_CHANNEL else CLOUD_CHANNEL
             nm.createNotificationChannel(
                 NotificationChannel(

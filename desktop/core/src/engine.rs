@@ -413,13 +413,19 @@ impl Engine {
 
     /// Offers a file to a connected peer; streaming starts once the peer accepts.
     pub async fn send_file(self: &Arc<Self>, peer: &str, path: &Path) -> Result<String> {
-        self.offer_file(peer, path, None).await
+        self.offer_file(peer, path, None, None).await
+    }
+
+    /// Offers an image for a named phone gallery instead of the default download
+    /// folder. Older Android clients ignore the optional field and keep the file.
+    pub async fn send_gallery_file(self: &Arc<Self>, peer: &str, path: &Path, album: &str) -> Result<String> {
+        self.offer_file(peer, path, None, Some(album)).await
     }
 
     /// Sends a file into the phone folder `dir` (protocol §8); the receiver resolves when it is done.
     pub async fn push_file(self: &Arc<Self>, peer: &str, path: &Path, dir: &str) -> (String, oneshot::Receiver<TransferResult>) {
         let (tx, rx) = oneshot::channel();
-        match self.offer_file(peer, path, Some(dir)).await {
+        match self.offer_file(peer, path, Some(dir), None).await {
             Ok(id) => {
                 self.manage(&id);
                 self.done_waiting.lock().unwrap().insert(id.clone(), tx);
@@ -509,7 +515,13 @@ impl Engine {
         }
     }
 
-    async fn offer_file(self: &Arc<Self>, peer: &str, path: &Path, dir: Option<&str>) -> Result<String> {
+    async fn offer_file(
+        self: &Arc<Self>,
+        peer: &str,
+        path: &Path,
+        dir: Option<&str>,
+        album: Option<&str>,
+    ) -> Result<String> {
         let meta = tokio::fs::metadata(path).await?;
         if !meta.is_file() {
             bail!("not a file");
@@ -524,6 +536,9 @@ impl Engine {
         let mut offer = json!({"t":"file.offer","id":id,"name":name,"size":meta.len()});
         if let Some(d) = dir {
             offer["dir"] = json!(d);
+        }
+        if let Some(a) = album {
+            offer["album"] = json!(a);
         }
         tx.send(Message::new(offer))
             .await

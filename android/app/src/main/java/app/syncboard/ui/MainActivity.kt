@@ -795,8 +795,9 @@ private fun SettingsScreen(
                 val cacheMb = s.optInt("imageCacheMb", 300)
                 val cache = (conn as? DaemonClient.Conn.Running)?.status?.optJSONObject("imageCache")
                 ActionRow(
-                    "图片保留",
-                    if (days <= 0) "永久保留（占空间时可在下面清理）" else "$days 天后自动删除",
+                    "电脑图片相册保留",
+                    if (days <= 0) "Pictures/SyncBoard 永久保留"
+                    else "Pictures/SyncBoard 中的图片 $days 天后自动删除",
                 ) {
                     setInt("imageRetainDays", when (days) { 1 -> 3; 3 -> 7; 7 -> 30; 30 -> 0; else -> 1 })
                 }

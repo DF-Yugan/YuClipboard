@@ -513,6 +513,7 @@ class Engine(
         if (before != config.settings.hideAccessToast) applyToastSetting()
         applyMediaSettings()
         images?.cleanup()
+        bridge.cleanupGallery("Pictures/SyncBoard/", config.settings.imageRetainDays)
         if (!systemSide && smsBefore != (config.settings.syncSmsCodes to config.settings.syncSms)) applySmsSetting()
         if (!systemSide && notifBefore != config.settings.syncNotifications) applyNotifSetting()
         pushStatus()
@@ -955,7 +956,13 @@ class Engine(
         }
 
         /** [quiet]: put in a folder the PC's file manager chose; the PC shows the progress. */
-        class FileIn(val file: File, val name: String, val size: Long, val quiet: Boolean = false) : Inbound() {
+        class FileIn(
+            val file: File,
+            val name: String,
+            val size: Long,
+            val quiet: Boolean = false,
+            val album: String? = null,
+        ) : Inbound() {
             val md: MessageDigest = MessageDigest.getInstance("SHA-256")
             val out = FileOutputStream(file)
             var done = 0L
@@ -1048,6 +1055,18 @@ class Engine(
                         }
                         return
                     }
+                    val album = m.str("album")?.takeIf { it.isNotBlank() }
+                    if (album != null) {
+                        try {
+                            val incoming = File(appContext?.cacheDir ?: downloadDir, "gallery-incoming").apply { mkdirs() }
+                            val temp = File(incoming, "${Crypto.randomId()}-$name")
+                            inbound[id] = Inbound.FileIn(temp, name, size, album = album)
+                            send(Message.of("t" to "file.accept", "id" to id))
+                        } catch (e: IOException) {
+                            send(Message.of("t" to "file.reject", "id" to id))
+                        }
+                        return
+                    }
                     if (!config.settings.autoAcceptFiles) {
                         send(Message.of("t" to "file.reject", "id" to id))
                         return
@@ -1094,7 +1113,25 @@ class Engine(
                             ib.out.close()
                             trimSoon()
                             if (ib.md.digest().toHex() == want) {
-                                if (!ib.quiet) {
+                                if (ib.album != null) {
+                                    val uri = bridge.importGalleryImage(
+                                        ib.file,
+                                        ib.name,
+                                        ib.album,
+                                        config.settings.imageRetainDays,
+                                    )
+                                    ib.file.delete()
+                                    if (uri != null) {
+                                        setImageClip?.invoke(uri)
+                                        emit(
+                                            JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
+                                                .put("path", uri).put("incoming", true),
+                                        )
+                                        notify?.invoke("截图已同步", "${ib.name} · Pictures/${ib.album}")
+                                    } else {
+                                        emitFailed(id, ib.name, "无法写入手机相册")
+                                    }
+                                } else if (!ib.quiet) {
                                     emit(
                                         JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
                                             .put("path", ib.file.path).put("incoming", true),

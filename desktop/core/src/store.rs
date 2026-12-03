@@ -35,6 +35,8 @@ pub struct Settings {
     pub sync_images: bool,
     /// Send this PC's clipboard to the phone; off = one way, phone → PC only.
     pub send_to_phone: bool,
+    /// Send newly created Windows screenshots into the phone's Pictures/SyncBoard album.
+    pub screenshot_gallery: bool,
     pub auto_accept_files: bool,
     /// None = Downloads\SyncBoard.
     pub download_dir: Option<PathBuf>,
@@ -85,6 +87,7 @@ impl Default for Settings {
             sync_text: true,
             sync_images: true,
             send_to_phone: true,
+            screenshot_gallery: true,
             auto_accept_files: true,
             download_dir: None,
             auto_adb: true,

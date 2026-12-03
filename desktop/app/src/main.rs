@@ -13,6 +13,7 @@ mod system;
 mod update;
 
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -595,18 +596,22 @@ async fn send_files(engine: &Arc<Engine>, peer: Option<String>, paths: Vec<PathB
 
 /// Explorer's "Send to → SyncBoard 手机" means phones, not every paired device.
 async fn send_files_to_phones(engine: &Arc<Engine>, paths: Vec<PathBuf>) -> Result<(), String> {
-    let connected: Vec<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
-    let targets: Vec<String> = engine
-        .peers()
-        .into_iter()
-        .filter(|p| p.platform == "android" && p.app.is_none() && connected.contains(&p.id))
-        .map(|p| p.id)
-        .collect();
+    let targets = connected_phone_ids(engine);
     if targets.is_empty() {
         return Err("手机未连接".into());
     }
     log(&format!("[send] Explorer -> {} phone(s), {} file(s)", targets.len(), paths.len()));
     send_files_to_targets(engine, &targets, paths).await
+}
+
+fn connected_phone_ids(engine: &Arc<Engine>) -> Vec<String> {
+    let connected: HashSet<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
+    engine
+        .peers()
+        .into_iter()
+        .filter(|p| p.platform == "android" && p.app.is_none() && connected.contains(&p.id))
+        .map(|p| p.id)
+        .collect()
 }
 
 async fn send_files_to_targets(engine: &Arc<Engine>, targets: &[String], paths: Vec<PathBuf>) -> Result<(), String> {
@@ -616,6 +621,87 @@ async fn send_files_to_targets(engine: &Arc<Engine>, targets: &[String], paths: 
         }
     }
     Ok(())
+}
+
+/// Auto-imports screenshots emitted by Windows into the phone's visible gallery.
+/// Existing files are recorded at startup so enabling the feature does not replay
+/// the user's screenshot history.
+fn spawn_screenshot_gallery(engine: Arc<Engine>) {
+    tauri::async_runtime::spawn(async move {
+        let started = std::time::SystemTime::now();
+        let mut seen: HashSet<PathBuf> = HashSet::new();
+        let mut pending: HashMap<PathBuf, (u64, Option<std::time::SystemTime>)> = HashMap::new();
+        log("[gallery] screenshot watcher started");
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let enabled = engine.with_store(|s| s.config.settings.screenshot_gallery);
+            let files = screenshot_files();
+            if !enabled {
+                seen.extend(files);
+                pending.clear();
+                continue;
+            }
+            let targets = connected_phone_ids(&engine);
+            for path in files {
+                if seen.contains(&path) {
+                    continue;
+                }
+                let Ok(meta) = std::fs::metadata(&path) else { continue };
+                if meta.len() == 0 || !meta.is_file() {
+                    continue;
+                }
+                if meta.modified().ok().is_none_or(|modified| modified < started) {
+                    seen.insert(path);
+                    continue;
+                }
+                let signature = (meta.len(), meta.modified().ok());
+                if pending.get(&path) != Some(&signature) {
+                    log(&format!("[gallery] candidate {}", path.display()));
+                    pending.insert(path.clone(), signature);
+                    continue;
+                }
+                if targets.is_empty() {
+                    continue;
+                }
+                let mut delivered = false;
+                for target in &targets {
+                    match engine.send_gallery_file(target, &path, "SyncBoard").await {
+                        Ok(_) => delivered = true,
+                        Err(e) => log(&format!("[gallery] send {}: {e}", path.display())),
+                    }
+                }
+                if delivered {
+                    log(&format!("[gallery] queued {} to {} phone(s)", path.display(), targets.len()));
+                    seen.insert(path.clone());
+                    pending.remove(&path);
+                }
+            }
+            if pending.len() > 200 {
+                pending.clear();
+            }
+        }
+    });
+}
+
+fn screenshot_files() -> Vec<PathBuf> {
+    let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) else { return Vec::new() };
+    let mut dirs = vec![profile.join("Pictures").join("Screenshots")];
+    dirs.push(profile.join("OneDrive").join("Pictures").join("Screenshots"));
+    let mut files = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let image = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"));
+            if image && path.is_file() {
+                files.push(path);
+            }
+        }
+    }
+    files
 }
 
 /// Lets the user choose where received files go.
@@ -1144,6 +1230,7 @@ fn main() {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 let engine = Engine::start(&config_dir(), PORT, tx).await?;
                 engine.set_fs_host(Arc::new(pcfs_host::WinFsHost));
+                spawn_screenshot_gallery(engine.clone());
                 let h = handle.clone();
                 let sync = syncboard_core::sync::start(engine.clone(), rx, move |ev| on_engine_event(&h, ev));
                 engine.start_pc_links();
