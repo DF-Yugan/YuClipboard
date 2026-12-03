@@ -68,6 +68,7 @@ async fn run() -> anyhow::Result<()> {
         rt: tokio::runtime::Handle::current(),
         started: Instant::now(),
     };
+    start_backups(state.clone());
 
     // Hourly retention sweep (spec §8). `retention_days = 0` keeps everything.
     {
@@ -159,6 +160,36 @@ async fn run() -> anyhow::Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
+}
+
+fn start_backups(state: AppState) {
+    std::thread::Builder::new()
+        .name("sqlite-backup".into())
+        .spawn(move || loop {
+            let dir = std::path::Path::new("/var/lib/clip-server/backups");
+            if let Err(e) = std::fs::create_dir_all(dir) {
+                tracing::warn!(error = %e, "backup directory create failed");
+            } else {
+                let path = dir.join(format!("state-{}.db", store::now_s()));
+                match state.store.backup_to(&path) {
+                    Ok(()) => tracing::info!(path = %path.display(), "database backup created"),
+                    Err(e) => tracing::warn!(error = %e, "database backup failed"),
+                }
+                if let Ok(files) = std::fs::read_dir(dir) {
+                    let mut backups: Vec<_> = files
+                        .flatten()
+                        .map(|f| f.path())
+                        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("db"))
+                        .collect();
+                    backups.sort();
+                    for old in backups.iter().rev().skip(7) {
+                        let _ = std::fs::remove_file(old);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(24 * 3600));
+        })
+        .ok();
 }
 
 /// Mail -> AI summary -> history -> push to every device, clipboard only for

@@ -411,6 +411,17 @@ impl Store {
     pub fn db_bytes(&self) -> u64 {
         std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0)
     }
+
+    /** Consistent SQLite snapshot using VACUUM INTO; safe with WAL enabled. */
+    pub fn backup_to(&self, path: &Path) -> Result<()> {
+        if path.exists() {
+            std::fs::remove_file(path)
+                .with_context(|| format!("removing old backup {}", path.display()))?;
+        }
+        let conn = self.conn.lock().expect("store poisoned");
+        conn.execute("VACUUM INTO ?1", params![path.to_string_lossy()])?;
+        Ok(())
+    }
 }
 
 /// Small in-memory cache of used nonces, pruned after the signature window.
