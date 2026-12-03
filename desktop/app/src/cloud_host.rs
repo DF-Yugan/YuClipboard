@@ -89,6 +89,7 @@ pub fn cloud_enroll(app: AppHandle, st: State<'_, St>, code: String, name: Optio
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| st.engine.device_name());
+    log(&format!("[cloud] enroll requested as {name}"));
     // Reuse the existing key when re-binding; otherwise mint a fresh one.
     let secret = st.engine.with_store(|s| s.config.settings.cloud_secret.clone());
     let secret = match secret.filter(|k| cloud::pubkey_of(k).is_some()) {
@@ -105,7 +106,10 @@ pub fn cloud_enroll(app: AppHandle, st: State<'_, St>, code: String, name: Optio
     let temp = CloudClient::new("dev_pending", &secret).map_err(|e| e.to_string())?;
     let device = temp
         .enroll(&code, &name, "windows")
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            log(&format!("[cloud] enroll failed: {e:#}"));
+            e.to_string()
+        })?;
     st.engine.with_store(|s| {
         s.config.settings.cloud_device = Some(device.clone());
         s.config.settings.cloud_secret = Some(secret.clone());

@@ -554,6 +554,21 @@ fn open_downloads(st: St) {
 }
 
 #[tauri::command]
+fn diagnostics_text() -> Result<String, String> {
+    let path = config_dir().join("app.log");
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取日志失败：{e}"))?;
+    let from = bytes.len().saturating_sub(64 * 1024);
+    let tail = String::from_utf8_lossy(&bytes[from..]);
+    Ok(format!(
+        "SyncBoard {} · {}\nlog: {}\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        path.display(),
+        tail
+    ))
+}
+
+#[tauri::command]
 async fn adb_start(st: St<'_>) -> Result<String, String> {
     let custom = st.engine.with_store(|s| s.config.settings.adb_path.clone());
     tauri::async_runtime::spawn_blocking(move || {
@@ -1087,7 +1102,7 @@ fn main() {
             files::local_delete, files::local_open, files::local_reveal, files::local_paste, files::phone_fs,
             files::phone_list, files::phone_thumb, files::phone_open, files::queue_state, files::queue_add,
             files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
-            osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey,
+            osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey, diagnostics_text,
             cloud_host::cloud_status, cloud_host::cloud_enroll, cloud_host::cloud_set_enabled,
             cloud_host::cloud_update_prefs, cloud_host::cloud_server_settings, cloud_host::cloud_server_devices,
             cloud_host::cloud_history, cloud_host::cloud_history_clear, cloud_host::cloud_mail_test,

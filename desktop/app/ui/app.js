@@ -858,6 +858,19 @@ $("cloudMail").onchange = async (e) => {
     refreshCloud();
   }
 };
+$("diagBtn").onclick = async () => {
+  try {
+    const text = await invoke("diagnostics_text");
+    try {
+      await navigator.clipboard.writeText(text);
+      toast("诊断日志已复制");
+    } catch (_) {
+      prompt("复制下面的诊断日志：", text);
+    }
+  } catch (e) {
+    toast(String(e), "error");
+  }
+};
 $("cloudAiBtn").onclick = () => {
   const row = $("cloudAiRow");
   row.hidden = !row.hidden;

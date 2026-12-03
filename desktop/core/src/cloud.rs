@@ -3,6 +3,7 @@
 //! builds and signs requests so Android and Windows can share the format.
 
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use base64::Engine;
@@ -78,7 +79,9 @@ impl CloudClient {
             .context("设备密钥不是十六进制")?
             .try_into()
             .map_err(|_| anyhow!("设备密钥长度不对"))?;
+        let tls = ureq::native_tls::TlsConnector::new().context("初始化系统 TLS 失败")?;
         let agent = ureq::AgentBuilder::new()
+            .tls_connector(Arc::new(tls))
             .timeout_connect(std::time::Duration::from_secs(6))
             .timeout(std::time::Duration::from_secs(12))
             .build();
