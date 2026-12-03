@@ -234,6 +234,15 @@ impl ClipSync {
         self.remember(&c, "phone");
     }
 
+    /// Puts a generated result on this PC only; AI output does not enter sync history.
+    pub fn write_output(&self, text: String) {
+        let c = ClipContent::Text(text);
+        *self.last.lock().unwrap() = c.hash();
+        if let Some(w) = self.writer.lock().unwrap().as_ref() {
+            w.write(c);
+        }
+    }
+
     fn on_local(&self, c: ClipContent) {
         let h = c.hash();
         #[cfg(debug_assertions)]

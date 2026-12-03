@@ -95,7 +95,31 @@ async function refresh() {
   filterItems();
 }
 
+async function summarizeSelected() {
+  const item = visibleItems[selected];
+  if (!item) return;
+  const text = item.kind === "snippet" ? window.YSyncSnippets.render(item.text) : item.text;
+  if (!text.trim()) {
+    $("quickStatus").textContent = "这条记录没有可总结的文字";
+    return;
+  }
+  $("quickAi").hidden = false;
+  $("quickAiText").textContent = "正在生成摘要…";
+  try {
+    const result = await invoke("ai_run", {
+      action: "summary",
+      input: text,
+      instruction: null,
+      language: null,
+    });
+    $("quickAiText").textContent = result.text;
+  } catch (error) {
+    $("quickAiText").textContent = String(error);
+  }
+}
+
 $("quickClose").onclick = () => invoke("quick_hide");
+$("quickAiClose").onclick = () => ($("quickAi").hidden = true);
 $("quickSearch").addEventListener("compositionstart", () => (composing = true));
 $("quickSearch").addEventListener("compositionend", () => {
   composing = false;
@@ -107,6 +131,11 @@ window.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     event.preventDefault();
     invoke("quick_hide");
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+    event.preventDefault();
+    summarizeSelected();
     return;
   }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {

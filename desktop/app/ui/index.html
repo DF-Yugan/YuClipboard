@@ -40,6 +40,7 @@
         <button class="nav-item" data-nav="notifications" title="通知"><svg viewBox="0 0 24 24"><path d="M7 17h10l-1.4-2V10a3.6 3.6 0 10-7.2 0v5zM10 20h4"/></svg><span>通知</span></button>
         <button class="nav-item" data-nav="files" title="文件"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><span>文件</span><em class="nav-badge" id="navFileBadge" hidden>0</em></button>
         <button class="nav-item" data-nav="clipboard" title="剪贴板"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V3h6v2M9 10h6M9 14h6"/></svg><span>剪贴板</span><em class="nav-badge" id="navClipBadge" hidden>0</em></button>
+        <button class="nav-item" data-nav="ai" title="AI"><svg viewBox="0 0 24 24"><path d="M12 3l1.4 4.1L17.5 8.5l-4.1 1.4L12 14l-1.4-4.1-4.1-1.4 4.1-1.4zM18.5 14l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg><span>AI</span></button>
         <span class="nav-label">系统</span>
         <button class="nav-item" data-nav="cloud" title="云端"><svg viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 00.4-8A6 6 0 005.8 9.4 4.4 4.4 0 007 18z"/></svg><span>云端</span></button>
         <button class="nav-item" data-nav="settings" title="设置"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span>设置</span></button>
@@ -166,6 +167,38 @@
         <label class="row notif-sub"><span>电脑上开着微信、QQ 时跳过<small>它们电脑版自己会提醒，避免弹两次（也适用于 TIM、企业微信、钉钉、飞书、Telegram）</small></span><span class="switch"><input type="checkbox" data-setting="skip_running_apps" /><i></i></span></label>
         <div class="row notif-sub"><span>按 App 设置<small>关掉不想在电脑上看到的 App</small></span><button class="btn small" id="appsBtn">选择</button></div>
         <div class="row notif-sub"><span>发送测试通知<small>看不到时，检查 Windows「设置 → 系统 → 通知」和「勿扰」</small></span><button class="btn small" id="testNotify">测试</button></div>
+            </div>
+          </section>
+        </section>
+
+        <section class="page" data-page="ai" hidden>
+          <section>
+            <div class="section-head"><div><h2>AI 工作台</h2><p>总结、翻译、改写或提问；结果默认只复制，不覆盖原文和历史。</p></div><span class="pill-switch" id="aiReadyPill" hidden>已就绪</span></div>
+            <div class="group">
+              <label class="row"><span>供应商</span><select class="field ai-field" id="aiProvider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI 兼容</option><option value="ollama">Ollama</option></select></label>
+              <label class="row"><span>Base URL<small id="aiBaseHint">留空使用官方地址</small></span><input class="field ai-field" id="aiBaseUrl" placeholder="https://…/v1" spellcheck="false" /></label>
+              <label class="row"><span>模型<small id="aiModelHint">留空使用供应商默认值</small></span><input class="field ai-field" id="aiModel" placeholder="deepseek-chat" spellcheck="false" /></label>
+              <label class="row"><span>API Key<small id="aiKeyHint">使用 Windows DPAPI 加密保存在本机</small></span><input class="field ai-field" id="aiKey" type="password" placeholder="留空保持当前 Key" autocomplete="off" /></label>
+              <div class="row"><span>保存配置<small id="aiConfigStatus">尚未配置</small></span><span class="row-btns"><button class="btn small" id="aiClearKey">清除 Key</button><button class="btn small ink" id="aiSave">保存</button></span></div>
+            </div>
+          </section>
+          <section>
+            <div class="group ai-workbench">
+              <textarea class="field snippet-text ai-input" id="aiInput" maxlength="20000" placeholder="粘贴或输入需要处理的文本" spellcheck="false"></textarea>
+              <div class="ai-options">
+                <input class="field ai-field" id="aiInstruction" maxlength="500" placeholder="提问或改写要求（可选）" />
+                <select class="field ai-field" id="aiLanguage"><option>中文</option><option>英文</option><option>日文</option><option>韩文</option></select>
+              </div>
+              <div class="ai-actions">
+                <button class="btn" data-ai-action="summary">总结</button>
+                <button class="btn" data-ai-action="translate">翻译</button>
+                <button class="btn" data-ai-action="rewrite">改写</button>
+                <button class="btn ink" data-ai-action="ask">提问</button>
+              </div>
+              <div class="ai-result" id="aiResult" hidden>
+                <div class="section-head"><div><h3>AI 结果</h3><p id="aiResultMeta">已复制到剪贴板</p></div><button class="link" id="aiResultClose">收起</button></div>
+                <pre id="aiResultText"></pre>
+              </div>
             </div>
           </section>
         </section>

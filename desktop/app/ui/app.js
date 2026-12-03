@@ -8,6 +8,7 @@ const PAGES = {
   notifications: { title: "通知", crumb: "通知", eyebrow: "Messages", description: "短信、验证码和 App 通知，只在需要时出现。" },
   files: { title: "文件", crumb: "文件", eyebrow: "Transfers", description: "接收、发送、排队和投屏集中在一处。" },
   clipboard: { title: "剪贴板", crumb: "剪贴板", eyebrow: "Clipboard", description: "文字和图片的同步范围与最近历史。" },
+  ai: { title: "AI", crumb: "AI", eyebrow: "Assistant", description: "按需总结、翻译、改写和提问，结果只复制。" },
   cloud: { title: "云端", crumb: "云端", eyebrow: "Relay", description: "离开同一网络后，由密文中继保持通知畅通。" },
   settings: { title: "设置", crumb: "设置", eyebrow: "System", description: "电脑、音频、启动方式和高级维护。" },
 };
@@ -32,6 +33,8 @@ let historyFingerprint = "";
 let snippetItems = [];
 let snippetFingerprint = "\u0000";
 let snippetEditing = null;
+let aiState = null;
+let aiBusy = false;
 let cloudRefreshPromise = null;
 let cloudRefreshQueued = false;
 let cloudServerRefreshAt = 0;
@@ -865,6 +868,119 @@ $("snippetCancel").onclick = closeSnippetEditor;
 $("snippetSheet").onclick = (event) => {
   if (event.target.id === "snippetSheet") closeSnippetEditor();
 };
+
+const AI_DEFAULTS = {
+  deepseek: { base: "", model: "deepseek-chat", baseHint: "留空使用 https://api.deepseek.com/v1" },
+  openai: { base: "", model: "", baseHint: "填写兼容服务的 Base URL，例如 https://…/v1" },
+  ollama: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:7b", baseHint: "本机 Ollama 默认使用 127.0.0.1:11434" },
+};
+
+function applyAiProviderDefaults(force = false) {
+  const defaults = AI_DEFAULTS[$("aiProvider").value] || AI_DEFAULTS.deepseek;
+  $("aiBaseHint").textContent = defaults.baseHint;
+  $("aiModelHint").textContent = defaults.model ? `默认 ${defaults.model}` : "必填";
+  if (force || !$("aiBaseUrl").value) $("aiBaseUrl").placeholder = defaults.base || "https://…/v1";
+  if (force || !$("aiModel").value) $("aiModel").placeholder = defaults.model || "模型名";
+}
+
+function renderAi() {
+  if (!aiState) {
+    $("aiConfigStatus").textContent = "读取配置中…";
+    $("aiReadyPill").hidden = true;
+    return;
+  }
+  $("aiProvider").value = aiState.provider || "deepseek";
+  $("aiBaseUrl").value = aiState.baseUrl || "";
+  $("aiModel").value = aiState.model || "";
+  $("aiKeyHint").textContent = aiState.keySet
+    ? "Key 已加密保存；留空不会修改"
+    : $("aiProvider").value === "ollama"
+      ? "Ollama 可以留空"
+      : "使用 Windows DPAPI 加密保存在本机";
+  $("aiConfigStatus").textContent = aiState.configured
+    ? `${aiState.provider === "ollama" ? "Ollama" : aiState.provider === "openai" ? "OpenAI 兼容" : "DeepSeek"} 已就绪`
+    : "尚未配置";
+  $("aiReadyPill").hidden = !aiState.configured;
+  document.querySelectorAll("[data-ai-action]").forEach((button) => (button.disabled = !aiState.configured || aiBusy));
+  applyAiProviderDefaults();
+}
+
+async function loadAi() {
+  try {
+    aiState = await invoke("ai_status");
+  } catch (error) {
+    aiState = null;
+    $("aiConfigStatus").textContent = String(error);
+  }
+  renderAi();
+}
+
+async function saveAi(apiKey = null) {
+  try {
+    aiState = await call("ai_save", {
+      provider: $("aiProvider").value,
+      baseUrl: $("aiBaseUrl").value,
+      model: $("aiModel").value,
+      apiKey,
+    });
+    $("aiKey").value = "";
+    renderAi();
+    toast("AI 配置已保存");
+  } catch (error) {
+    $("aiConfigStatus").textContent = String(error);
+  }
+}
+
+async function runAi(action) {
+  const input = $("aiInput").value.trim();
+  if (!input) {
+    toast("请先输入或粘贴文本", "error");
+    $("aiInput").focus();
+    return;
+  }
+  if (!aiState?.configured) {
+    toast("请先保存 AI 配置", "error");
+    return;
+  }
+  aiBusy = true;
+  renderAi();
+  $("aiResult").hidden = false;
+  $("aiResultMeta").textContent = "正在请求 AI…";
+  $("aiResultText").textContent = "";
+  try {
+    const result = await invoke("ai_run", {
+      action,
+      input,
+      instruction: $("aiInstruction").value.trim() || null,
+      language: action === "translate" ? $("aiLanguage").value : null,
+    });
+    $("aiResultText").textContent = result.text;
+    $("aiResultMeta").textContent = `${result.provider === "ollama" ? "Ollama" : result.provider} · ${result.model} · 已复制到剪贴板`;
+    toast("AI 结果已复制");
+  } catch (error) {
+    $("aiResultText").textContent = String(error);
+    $("aiResultMeta").textContent = "请求失败";
+  } finally {
+    aiBusy = false;
+    renderAi();
+  }
+}
+
+$("aiProvider").onchange = () => {
+  $("aiBaseUrl").value = "";
+  $("aiModel").value = "";
+  applyAiProviderDefaults(true);
+};
+$("aiSave").onclick = () => {
+  const key = $("aiKey").value.trim();
+  saveAi(key ? key : null);
+};
+$("aiClearKey").onclick = () => saveAi("");
+$("aiResultClose").onclick = () => ($("aiResult").hidden = true);
+document.querySelectorAll("[data-ai-action]").forEach((button) => {
+  button.onclick = () => runAi(button.dataset.aiAction);
+});
+
 // Keeps transfers still running.
 $("transfersClear").onclick = async () => {
   await call("transfers_clear");
@@ -1425,3 +1541,4 @@ window.addEventListener("focus", () => {
 });
 refreshSnippets();
 refreshHistory();
+loadAi();

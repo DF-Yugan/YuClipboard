@@ -411,6 +411,44 @@ label.row:hover, .item.pickable:hover { background: var(--hover); }
 }
 .snippet-actions .btn { flex: none; min-width: 78px; }
 .link.danger { color: var(--danger); }
+.ai-field {
+  width: min(360px, 55%);
+  height: 36px;
+  margin: 0;
+}
+.ai-workbench { padding: 16px; }
+.ai-input {
+  width: 100%;
+  min-height: 150px;
+  margin: 0 0 12px;
+}
+.ai-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 10px;
+}
+.ai-options .ai-field { width: 100%; }
+.ai-actions { display: flex; gap: 8px; margin-top: 12px; }
+.ai-actions .btn { flex: 1; }
+.ai-result {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.ai-result h3 { margin: 0; font-size: 15px; }
+.ai-result pre {
+  max-height: 320px;
+  margin: 0;
+  overflow: auto;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--well);
+  color: var(--text);
+  font: 12.5px/1.65 "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  white-space: pre-wrap;
+  user-select: text;
+}
 
 /* Phone controls */
 .phone-panel { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }

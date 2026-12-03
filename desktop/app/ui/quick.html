@@ -22,12 +22,17 @@
     <kbd>Esc</kbd>
   </div>
   <div class="quick-status" id="quickStatus">等待剪贴板历史…</div>
+  <div class="quick-ai" id="quickAi" hidden>
+    <div class="quick-ai-head"><b>AI 摘要</b><span>已复制</span><button id="quickAiClose">×</button></div>
+    <p id="quickAiText"></p>
+  </div>
   <main class="quick-list" id="quickList"></main>
   <footer class="quick-foot">
     <span><kbd>↑↓</kbd> 选择</span>
     <span><kbd>Enter</kbd> 粘贴</span>
     <span><kbd>Shift+Enter</kbd> 只复制</span>
     <span><kbd>Ctrl+1…9</kbd> 快速粘贴</span>
+    <span><kbd>Ctrl+Enter</kbd> AI 总结</span>
   </footer>
   <script src="snippets.js"></script>
   <script src="quick.js"></script>

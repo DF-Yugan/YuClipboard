@@ -74,6 +74,35 @@ html, body { background: transparent; }
   color: var(--muted);
   font-size: 11.5px;
 }
+.quick-ai {
+  margin: 0 14px 8px;
+  padding: 10px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+.quick-ai-head { display: flex; align-items: center; gap: 8px; }
+.quick-ai-head b { font-size: 11.5px; color: var(--accent-text); }
+.quick-ai-head span { flex: 1; color: var(--muted); font-size: 10px; }
+.quick-ai-head button {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.quick-ai p {
+  max-height: 118px;
+  margin: 6px 0 0;
+  overflow-y: auto;
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  user-select: text;
+}
 .quick-list {
   flex: 1;
   min-height: 0;
@@ -138,14 +167,14 @@ html, body { background: transparent; }
   font-size: 13px;
 }
 .quick-foot {
-  height: 40px;
+  min-height: 40px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 0 14px;
+  gap: 7px 10px;
+  padding: 7px 14px;
   margin: 0;
   border-top: 1px solid var(--line);
   color: var(--muted);
-  font-size: 10.5px;
-  white-space: nowrap;
+  font-size: 10px;
 }

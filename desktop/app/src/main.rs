@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
+mod ai_host;
 mod audio_host;
 mod cloud_host;
 mod files;
@@ -20,6 +21,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use syncboard_core::ai::AiResult;
 use syncboard_core::snippets::{Snippet, SnippetStore};
 use syncboard_core::sync::ClipSync;
 use syncboard_core::{Engine, Event, PORT};
@@ -39,6 +41,7 @@ struct App {
     engine: Arc<Engine>,
     sync: Arc<ClipSync>,
     snippets: Arc<SnippetStore>,
+    ai: Arc<ai_host::AiHost>,
     sends: Arc<send_queue::SendQueue>,
     /// Recent transfers and pending pair requests, kept so a recreated window can show them.
     transfers: Mutex<Vec<Value>>,
@@ -559,6 +562,48 @@ fn quick_snippet_activate(
 #[tauri::command]
 fn quick_hide(app: AppHandle) {
     quick_panel::dismiss_to_previous(&app);
+}
+
+#[tauri::command]
+fn ai_status(st: St) -> Value {
+    st.ai.status()
+}
+
+#[tauri::command]
+fn ai_save(
+    st: St,
+    provider: String,
+    base_url: String,
+    model: String,
+    api_key: Option<String>,
+) -> Result<Value, String> {
+    st.ai.save(provider, base_url, model, api_key)
+}
+
+#[tauri::command]
+async fn ai_run(
+    app: AppHandle,
+    st: St<'_>,
+    action: String,
+    input: String,
+    instruction: Option<String>,
+    language: Option<String>,
+) -> Result<AiResult, String> {
+    let host = st.ai.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        host.run(
+            action,
+            input,
+            instruction.unwrap_or_default(),
+            language.unwrap_or_default(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    app.state::<App>()
+        .sync
+        .write_output(result.text.clone());
+    Ok(result)
 }
 
 #[tauri::command]
@@ -1480,7 +1525,7 @@ fn main() {
             files::open_files, files::local_places, files::local_list, files::local_mkdir, files::local_rename,
             files::local_delete, files::local_open, files::local_reveal, files::local_paste, files::phone_fs,
             files::phone_list, files::phone_thumb, files::phone_open, files::queue_state, files::queue_add,
-            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_recopy_id, snippet_list, snippet_save, snippet_delete, snippet_activate, quick_activate, quick_snippet_activate, quick_hide, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
+            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_recopy_id, snippet_list, snippet_save, snippet_delete, snippet_activate, quick_activate, quick_snippet_activate, quick_hide, ai_status, ai_save, ai_run, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
             osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey, set_quick_hotkey, diagnostics_text,
             cloud_host::cloud_status, cloud_host::cloud_enroll, cloud_host::cloud_set_enabled,
             cloud_host::cloud_update_prefs, cloud_host::cloud_server_settings, cloud_host::cloud_server_devices,
@@ -1503,6 +1548,7 @@ fn main() {
                 SnippetStore::open(&config_dir().join("snippets"))
                     .map_err(|error| format!("无法读取常用片段：{error}"))?,
             );
+            let ai = Arc::new(ai_host::AiHost::open(&config_dir())?);
             let sends = Arc::new(send_queue::SendQueue::open(config_dir().join("send-queue.json")));
             let (engine, sync) = tauri::async_runtime::block_on(async {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -1526,6 +1572,7 @@ fn main() {
                 engine,
                 sync,
                 snippets,
+                ai,
                 sends,
                 transfers: Mutex::new(Vec::new()),
                 pair_requests: Mutex::new(Vec::new()),
