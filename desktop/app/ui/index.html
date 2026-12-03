@@ -115,6 +115,7 @@
       <div class="group">
         <label class="row"><span>启用云端中继<small>不在同一个 Wi-Fi 时，手机通知经服务器转给这台电脑（只传文字，图片和文件请用局域网）</small></span><span class="switch"><input type="checkbox" id="cloudEnabled" /><i></i></span></label>
         <div class="row"><span>这台电脑<small id="cloudDeviceHint">尚未绑定 · 在 status.df-yugan.online 查看 6 位绑定码</small></span><button class="btn small" id="cloudBindBtn">绑定</button></div>
+        <div class="row"><span>最近同步<small id="cloudLastSync">尚未收到云端消息</small></span></div>
         <div class="row" id="cloudCodeRow" hidden><span>绑定码<input class="field" id="cloudCode" inputmode="numeric" maxlength="6" placeholder="6 位数字" style="margin:6px 0 0" /></span><button class="btn small ink" id="cloudCodeOk">确认</button></div>
         <label class="row"><span>通知推送到电脑<small>手机通知和邮件摘要会以 Windows 通知显示；验证码直接进剪贴板</small></span><span class="switch"><input type="checkbox" id="cloudNotif" /><i></i></span></label>
         <label class="row"><span>同步 QQ 邮箱<small>服务器收信后摘要推送到电脑和手机；验证码写两端剪贴板</small></span><span class="switch"><input type="checkbox" id="cloudMail" /><i></i></span></label>

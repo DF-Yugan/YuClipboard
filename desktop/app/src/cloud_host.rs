@@ -1,9 +1,9 @@
 //! Cloud relay wiring for the desktop app: enrollment commands and the
 //! long-lived WebSocket that receives phone notifications and mail pushes.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -13,6 +13,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::{log, notify, App as St};
 
 static CONNECTED: AtomicBool = AtomicBool::new(false);
+static LAST_SYNC: AtomicI64 = AtomicI64::new(0);
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 fn set_connected(v: bool) {
@@ -66,6 +67,8 @@ fn status_json(st: &St) -> Value {
         "mail": s.cloud_mail,
         "connected": is_connected(),
         "lastError": last_error(),
+        "lastSync": LAST_SYNC.load(Ordering::Relaxed),
+        "channel": if LAST_SYNC.load(Ordering::Relaxed) > 0 { "cloud" } else { "" },
         "api": cloud::API_BASE,
         "statusUrl": cloud::STATUS_URL,
     })
@@ -337,6 +340,8 @@ fn on_push(app: &AppHandle, data: &Value) {
         return;
     }
     let category = data["category"].as_str().unwrap_or("notification");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+    LAST_SYNC.store(now, Ordering::Relaxed);
     let app_name = data["app"].as_str().unwrap_or("通知");
     let summary = data["summary"].as_str().unwrap_or("").to_string();
     log(&format!("[cloud] push app={app_name} category={category}"));

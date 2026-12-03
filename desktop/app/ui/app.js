@@ -785,6 +785,9 @@ function renderCloud() {
   $("cloudDeviceHint").textContent = cloud.bound
     ? `已绑定 ${cloud.device}${cloud.connected ? " · 云端在线" : cloud.lastError ? ` · ${cloud.lastError}` : " · 离线"}`
     : "尚未绑定 · 在 status.df-yugan.online 查看 6 位绑定码";
+  $("cloudLastSync").textContent = cloud.lastSync
+    ? `${fmtTime(cloud.lastSync)} · ${cloud.channel === "cloud" ? "云端" : "未知通道"}`
+    : "尚未收到云端消息";
   document.querySelectorAll("#cloudRetention button").forEach((b) => b.classList.toggle("on", Number(b.dataset.days) === Number(cloud.retention)));
 }
 
