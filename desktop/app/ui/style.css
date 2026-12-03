@@ -245,3 +245,20 @@ footer { color: var(--muted); font-size: 12px; margin: 22px 2px 0; }
 .lan-diag ul { margin: 6px 0 0; padding-left: 17px; }
 .lan-diag .good { color: #23804b; }
 .lan-diag .bad { color: #b33a32; }
+
+/* Windows audio devices */
+.audio-controls { padding-top: 2px; }
+.audio-select { height: 30px; margin: 0; max-width: 210px; }
+.audio-subhead { margin: 14px 2px 6px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.audio-list { display: flex; flex-direction: column; gap: 6px; }
+.audio-device { border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; background: var(--bg); }
+.audio-device.off { opacity: .62; }
+.audio-device-meta { min-width: 0; }
+.audio-device-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audio-device-name .model { font-size: 10px; margin-left: 6px; font-weight: 400; color: var(--muted); }
+.audio-device-sub { margin-top: 3px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
+.audio-device-controls { display: flex; align-items: center; gap: 7px; margin-top: 7px; }
+.audio-device-controls input[type="range"] { flex: 1; min-width: 50px; accent-color: var(--ink); }
+.audio-volume-value { width: 36px; flex: none; text-align: right; font-size: 11px; color: var(--muted); }
+.audio-mute { flex: none; min-width: 54px; }
+.audio-future { padding: 2px 2px 1px; }

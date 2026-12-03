@@ -134,6 +134,25 @@
     </section>
 
     <section>
+      <div class="section-head">
+        <h2>音频设备</h2>
+        <button class="link" id="audioRefreshBtn">刷新</button>
+      </div>
+      <div class="group" id="audioPanel">
+        <div class="fine" id="audioStatusHint">正在读取 Windows 音频设备…</div>
+        <div class="audio-controls" id="audioControls" hidden>
+          <label class="row"><span>默认输出</span><select class="field audio-select" id="audioDefaultOutput"></select></label>
+          <label class="row"><span>默认输入</span><select class="field audio-select" id="audioDefaultInput"></select></label>
+          <div class="audio-subhead">输出设备</div>
+          <div class="audio-list" id="audioOutputList"></div>
+          <div class="audio-subhead">输入设备</div>
+          <div class="audio-list" id="audioInputList"></div>
+          <p class="fine audio-future">音频路由和设备间传输将在后续版本提供。</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
       <div class="section-head"><h2>电脑</h2></div>
       <div class="group">
         <div class="row"><span>外观</span>

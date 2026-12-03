@@ -6,6 +6,8 @@ let state = null;
 let qrTimer = null;
 let currentReq = null;
 let available = null; // newer release version found by "检查更新"
+let audioState = null;
+let audioBusy = false;
 
 const PHONE_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>';
 
@@ -967,6 +969,130 @@ $("mailTestBtn").onclick = async () => {
   }
 };
 
+// ---------- Windows audio devices ----------
+
+function audioDeviceOptions(devices, kind) {
+  return devices
+    .filter((d) => d.kind === kind && d.state === "active")
+    .map((d) => {
+      const selected = d.defaultRoles.includes("multimedia") || d.defaultRoles.includes("communications");
+      return `<option value="${esc(d.id)}"${selected ? " selected" : ""}>${esc(d.name)}</option>`;
+    })
+    .join("");
+}
+
+function audioDeviceState(d) {
+  const labels = { active: "在线", disabled: "已禁用", unplugged: "未插入", notPresent: "不可用" };
+  const roles = (d.defaultRoles || []).map((r) => ({ console: "默认", multimedia: "媒体默认", communications: "通信默认" }[r] || r));
+  return `${labels[d.state] || d.state}${roles.length ? " · " + roles.join(" / ") : ""}`;
+}
+
+function audioDeviceRow(d) {
+  const active = d.state === "active";
+  const volume = Math.max(0, Math.min(100, Number(d.volumePercent) || 0));
+  return `<div class="audio-device${active ? "" : " off"}" data-audio-id="${esc(d.id)}">
+    <div class="audio-device-meta">
+      <div class="audio-device-name">${esc(d.name)}${d.isVirtual ? `<span class="model">虚拟</span>` : ""}</div>
+      <div class="audio-device-sub">${esc(d.description || d.id)} · ${esc(audioDeviceState(d))}</div>
+    </div>
+    <div class="audio-device-controls">
+      <input type="range" min="0" max="100" step="1" value="${volume}"
+        ${active && d.volumeSupported ? "" : "disabled"} data-audio-volume="${esc(d.id)}" aria-label="${esc(d.name)} 音量" />
+      <span class="audio-volume-value">${d.muted ? "静音" : volume + "%"}</span>
+      <button class="btn small audio-mute${d.muted ? " ink" : ""}" ${active && d.muteSupported ? "" : "disabled"}
+        data-audio-mute="${esc(d.id)}">${d.muted ? "取消静音" : "静音"}</button>
+    </div>
+  </div>`;
+}
+
+function renderAudio() {
+  const hint = $("audioStatusHint");
+  const controls = $("audioControls");
+  const refresh = $("audioRefreshBtn");
+  refresh.disabled = audioBusy;
+  if (!audioState) {
+    hint.textContent = "正在读取 Windows 音频设备…";
+    hint.hidden = false;
+    controls.hidden = true;
+    return;
+  }
+  if (!audioState.supported) {
+    hint.textContent = audioState.error || "当前系统不支持音频设备控制";
+    hint.hidden = false;
+    controls.hidden = true;
+    return;
+  }
+  const devices = Array.isArray(audioState.devices) ? audioState.devices : [];
+  const outputs = devices.filter((d) => d.kind === "output");
+  const inputs = devices.filter((d) => d.kind === "input");
+  const outputValue = outputs.find((d) => d.defaultRoles.includes("multimedia"))?.id || outputs.find((d) => d.defaultRoles.length)?.id || "";
+  const inputValue = inputs.find((d) => d.defaultRoles.includes("communications"))?.id || inputs.find((d) => d.defaultRoles.length)?.id || "";
+  $("audioDefaultOutput").innerHTML = `<option value="">未设置</option>${audioDeviceOptions(devices, "output")}`;
+  $("audioDefaultInput").innerHTML = `<option value="">未设置</option>${audioDeviceOptions(devices, "input")}`;
+  $("audioDefaultOutput").value = outputValue;
+  $("audioDefaultInput").value = inputValue;
+  $("audioOutputList").innerHTML = outputs.length ? outputs.map(audioDeviceRow).join("") : `<div class="empty">没有检测到输出设备</div>`;
+  $("audioInputList").innerHTML = inputs.length ? inputs.map(audioDeviceRow).join("") : `<div class="empty">没有检测到输入设备</div>`;
+  hint.textContent = audioBusy ? "正在应用音频设置…" : "设备和设置已同步";
+  hint.hidden = false;
+  controls.hidden = false;
+  $("audioDefaultOutput").disabled = !audioState.capabilities?.setDefault || audioBusy;
+  $("audioDefaultInput").disabled = !audioState.capabilities?.setDefault || audioBusy;
+}
+
+async function refreshAudioStatus() {
+  audioBusy = true;
+  renderAudio();
+  try {
+    audioState = await invoke("audio_status");
+  } catch (e) {
+    audioState = { supported: false, error: String(e), devices: [], capabilities: {} };
+    toast(String(e), "error");
+  } finally {
+    audioBusy = false;
+    renderAudio();
+  }
+}
+
+async function applyAudio(request) {
+  if (audioBusy) return;
+  audioBusy = true;
+  renderAudio();
+  try {
+    audioState = await invoke("audio_set", { request });
+  } catch (e) {
+    toast(String(e), "error");
+  } finally {
+    audioBusy = false;
+    renderAudio();
+  }
+}
+
+$("audioRefreshBtn").onclick = refreshAudioStatus;
+$("audioDefaultOutput").onchange = (e) => {
+  if (e.target.value) applyAudio({ op: "setDefault", deviceId: e.target.value, role: "all" });
+};
+$("audioDefaultInput").onchange = (e) => {
+  if (e.target.value) applyAudio({ op: "setDefault", deviceId: e.target.value, role: "all" });
+};
+$("audioPanel").addEventListener("change", (e) => {
+  const volume = e.target.closest("[data-audio-volume]");
+  if (volume) applyAudio({ op: "setVolume", deviceId: volume.dataset.audioVolume, volumePercent: Number(volume.value) });
+});
+$("audioPanel").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-audio-mute]");
+  if (!button) return;
+  const device = audioState?.devices?.find((d) => d.id === button.dataset.audioMute);
+  if (device) applyAudio({ op: "setMute", deviceId: device.id, muted: !device.muted });
+});
+listen("audioState", (e) => {
+  const next = e.payload;
+  if (!next || !audioState || Number(next.revision || 0) >= Number(audioState.revision || 0)) {
+    audioState = next;
+    renderAudio();
+  }
+});
+
 // Only while this window exists (it is destroyed in light mode): no background polling.
 function tick() {
   if (document.visibilityState !== "visible") return;
@@ -983,5 +1109,7 @@ statusTimer = setInterval(() => document.visibilityState === "visible" && refres
 window.addEventListener("focus", () => {
   refreshHistory();
   refreshPhoneStatus();
+  refreshAudioStatus();
 });
 refreshHistory();
+refreshAudioStatus();

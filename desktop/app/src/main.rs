@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod adb;
+mod audio_host;
 mod cloud_host;
 mod files;
 mod hotspot;
@@ -1111,7 +1112,9 @@ fn main() {
             lan_host::lan_diagnostics,
             lan_host::lan_scan,
             lan_host::lan_pair,
-            cloud_host::cloud_unbind
+            cloud_host::cloud_unbind,
+            audio_host::audio_status,
+            audio_host::audio_set
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
