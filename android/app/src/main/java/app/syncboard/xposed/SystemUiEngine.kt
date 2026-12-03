@@ -63,6 +63,7 @@ object SystemUiEngine {
         Cloud.configureOutbox(File(context.filesDir, "notif-outbox"))
         val config = Config.load(File(context.filesDir, "engine.json"))
         val bridge = ClipboardBridge(context)
+        bridge.removeLegacyClipboardAlbum()
         runCatching { bridge.cleanupGallery("Pictures/SyncBoard/", config.settings.imageRetainDays) }
         val privateDownloadDir = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
@@ -138,7 +139,7 @@ object SystemUiEngine {
             nm.createNotificationChannel(
                 NotificationChannel(
                     channel,
-                    if (file) "SyncBoard 文件" else "YuClipboard 云端",
+                    if (file) "SyncBoard 文件" else "SyncBoard 云端",
                     NotificationManager.IMPORTANCE_HIGH,
                 ),
             )

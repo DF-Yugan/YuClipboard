@@ -26,8 +26,8 @@ android {
         applicationId = "app.syncboard"
         minSdk = 29
         targetSdk = 36
-        versionCode = 68
-        versionName = "0.6.8"
+        versionCode = 69
+        versionName = "0.6.11"
     }
 
     signingConfigs {

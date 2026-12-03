@@ -502,8 +502,9 @@ class Engine(
         }.getOrNull()
     }
 
-    /** Deletes every stored image; the app shows "立即清理" in 设置. */
-    fun clearImageCache(): Long = images?.clearAll() ?: 0L
+    /** Deletes private clipboard cache and the visible SyncBoard gallery. */
+    fun clearImageCache(): Long =
+        (images?.clearAll() ?: 0L) + bridge.purgeGallery("Pictures/SyncBoard/")
 
     fun updateSettings(o: JSONObject) {        val before = config.settings.hideAccessToast
         val smsBefore = config.settings.syncSmsCodes to config.settings.syncSms
@@ -736,7 +737,11 @@ class Engine(
                 // Keep it on disk too: the clipboard alone dies with the process, and the
                 // image may be needed again after the app is closed.
                 runCatching { images?.put(clip.png, clip.hash) }
-                val uri = runCatching { bridge.stageImage(clip.png) }.getOrNull()
+                val uri = bridge.importGalleryPng(
+                    clip.png,
+                    "SyncBoard",
+                    config.settings.imageRetainDays,
+                ) ?: runCatching { bridge.stageImage(clip.png) }.getOrNull()
                 val viaSystemUi = uri != null && (setImageClip?.invoke(uri) ?: false)
                 if (!viaSystemUi) bridge.setImage(clip.png) // memory provider: no gallery copy
             }

@@ -810,7 +810,7 @@ private fun SettingsScreen(
                     },
                 ) { editCache = true }
                 Divider()
-                ActionRow("立即清理图片缓存", "删掉从电脑收到的图片；不影响剪贴板和文件") { client.cmd("clearImages") }
+                ActionRow("立即清理电脑图片", "删除 Pictures/SyncBoard 和本地缓存；不影响当前剪贴板与下载文件") { client.cmd("clearImages") }
                 Divider()
                 ToggleRow("截屏后自动复制", s.optBoolean("copyScreenshots"),
                     "新截图会放进手机和电脑剪贴板，可直接粘贴") { set("copyScreenshots", it) }

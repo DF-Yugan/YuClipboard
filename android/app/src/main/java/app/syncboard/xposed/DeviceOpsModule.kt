@@ -152,7 +152,7 @@ object DeviceOpsModule {
         val values = android.content.ContentValues().apply {
             put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "clip-${System.currentTimeMillis()}.png")
             put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/YuClipboard")
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/SyncBoard")
             put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)

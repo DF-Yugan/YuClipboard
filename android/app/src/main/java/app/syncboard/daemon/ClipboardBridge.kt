@@ -209,6 +209,29 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         }
     }
 
+    /** Persists clipboard PNG bytes as a unique image in the one visible SyncBoard album. */
+    fun importGalleryPng(png: ByteArray, album: String, retainDays: Int): String? {
+        val tempDir = File(ctx.cacheDir, "gallery-clipboard").apply { mkdirs() }
+        val temp = File(tempDir, "SyncBoard-${System.currentTimeMillis()}.png")
+        return try {
+            temp.writeBytes(png)
+            importGalleryImage(temp, temp.name, album, retainDays)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    /** Removes the legacy clipboard album after its entries were consolidated. */
+    fun removeLegacyClipboardAlbum() {
+        runCatching {
+            ctx.contentResolver.delete(
+                android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                arrayOf("Pictures/YuClipboard/"),
+            )
+        }.onFailure { DaemonLog.w("legacy YuClipboard cleanup failed: ${it.message}") }
+    }
+
     fun cleanupGallery(relativePath: String, retainDays: Int) {
         if (retainDays <= 0) return
         val cutoff = System.currentTimeMillis() / 1000 - retainDays.toLong() * 24 * 3600
@@ -221,6 +244,30 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         }.onFailure { DaemonLog.w("gallery cleanup failed: ${it.message}") }
     }
 
+    /** Deletes every image in one SyncBoard-owned album and returns bytes removed. */
+    fun purgeGallery(relativePath: String): Long {
+        val resolver = ctx.contentResolver
+        val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val selection = "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?"
+        val args = arrayOf(relativePath)
+        val bytes = runCatching {
+            var total = 0L
+            resolver.query(
+                collection,
+                arrayOf(android.provider.MediaStore.MediaColumns.SIZE),
+                selection,
+                args,
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) total += c.getLong(0).coerceAtLeast(0)
+            }
+            total
+        }.getOrDefault(0L)
+        val deleted = runCatching { resolver.delete(collection, selection, args) }.getOrDefault(0)
+        if (deleted > 0) DaemonLog.i("gallery purged: $deleted image(s), $bytes bytes")
+        return bytes
+    }
+
     private fun writeSlot(png: ByteArray): Uri? {
         val resolver = ctx.contentResolver
         val jpeg = toJpeg(png) ?: return null
@@ -229,7 +276,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         val nameSel = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=?"
         val dirSel = "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?"
         // A normal Images collection URI is what WeChat/QQ accept on HyperOS.
-        val dir = "Pictures/YuClipboard/"
+        val dir = "Pictures/SyncBoard/"
         val existing = resolver.query(collection, idCol, "$nameSel AND $dirSel", arrayOf(SLOT_NAME, dir), null)
             ?.use { if (it.moveToFirst()) it.getLong(0) else null }
         val pending = android.content.ContentValues().apply {

@@ -188,6 +188,8 @@
 - 0.6.7 修复 Explorer“发送到手机”链路：默认接收目录改为公共 `Download/SyncBoard` 并迁移旧 SystemUI 私有目录文件；文件完成在后台也发系统通知，前台不再重复 Toast；Explorer 入口只选择已在线 Android 手机，不再误发给其他电脑。
 - 0.6.8 新增电脑截图自动相册：Windows 监听 `Pictures/Screenshots`（含 OneDrive），新截图通过文件消息的可选 `album=SyncBoard` 标记发送；Android 用 MediaStore 写入 `Pictures/SyncBoard`，QQ/微信相册可直接选择，手机“图片保留”控制 1/3/7/30 天或永久清理。普通文件仍进 `Download/SyncBoard`。
 - Windows 0.6.9 去除剩余的主界面周期轮询：ClipSync 在历史变化时主动发 `clipHistory`，云端状态由连接/推送事件触发；手机状态巡检仍保留为 30 秒。
+- Windows 0.6.10 新增持久发送队列 `send-queue.json`：设备离线时 Explorer/文件选择器会把发送任务持久化，重连后自动补发；传输完成才删除，断线或失败重新排队，应用重启会把 in-flight 任务恢复为 queued。
+- 0.6.11 统一电脑图片相册：删除旧 `Pictures/YuClipboard` 来源，电脑剪贴板图片和截图都只写 `Pictures/SyncBoard`；启动时清理旧 YuClipboard MediaStore 行，避免两个文件夹重复和混乱。
 - 桌面「添加设备」新增独立「附近电脑」面板，Windows 对端按电脑显示，不再被当成手机；设备行可直接发送文件到指定电脑。
 - QQ 邮件免打扰已实现并部署，默认 22:00–08:00；静默时仍保存历史，不推送、不自动写验证码。服务器备份：部署时 `clip-server.bak-*`。
 - QQ 的系统原生图片粘贴在此 HyperOS 上即使使用系统相册原生复制也无法发送，微信正常；已挂起，不要再用修改 URI 的方式反复试。

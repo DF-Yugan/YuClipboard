@@ -9,6 +9,7 @@ mod lan_host;
 mod notify;
 mod osfiles;
 mod pcfs_host;
+mod send_queue;
 mod system;
 mod update;
 
@@ -35,6 +36,7 @@ const WIFI_QR_TTL: Duration = Duration::from_secs(30 * 60);
 struct App {
     engine: Arc<Engine>,
     sync: Arc<ClipSync>,
+    sends: Arc<send_queue::SendQueue>,
     /// Recent transfers and pending pair requests, kept so a recreated window can show them.
     transfers: Mutex<Vec<Value>>,
     pair_requests: Mutex<Vec<Value>>,
@@ -510,8 +512,8 @@ fn unpair(st: St, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn send_paths(st: St<'_>, peer: Option<String>, paths: Vec<String>) -> Result<(), String> {
-    send_files(&st.engine, peer, paths.into_iter().map(PathBuf::from).collect()).await
+async fn send_paths(app: AppHandle, peer: Option<String>, paths: Vec<String>) -> Result<(), String> {
+    send_files(&app, peer, paths.into_iter().map(PathBuf::from).collect()).await.map(|_| ())
 }
 
 #[tauri::command]
@@ -583,50 +585,147 @@ async fn adb_start(st: St<'_>) -> Result<String, String> {
 
 // ---------- helpers ----------
 
-async fn send_files(engine: &Arc<Engine>, peer: Option<String>, paths: Vec<PathBuf>) -> Result<(), String> {
-    let targets: Vec<String> = match peer {
-        Some(p) => vec![p],
-        None => engine.connected().into_iter().map(|(id, ..)| id).collect(),
+async fn send_files(app: &AppHandle, peer: Option<String>, paths: Vec<PathBuf>) -> Result<(usize, usize), String> {
+    let st = app.state::<App>();
+    let engine = st.engine.clone();
+    let sends = st.sends.clone();
+    let connected: HashSet<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
+    let connected_targets: Vec<(String, String)> = engine
+        .peers()
+        .into_iter()
+        .filter(|p| p.app.is_none() && connected.contains(&p.id) && peer.as_deref().is_none_or(|id| id == p.id))
+        .map(|p| (p.id.clone(), p.display_name().to_string()))
+        .collect();
+    let targets = if connected_targets.is_empty() {
+        engine
+            .peers()
+            .into_iter()
+            .filter(|p| p.app.is_none() && peer.as_deref().is_none_or(|id| id == p.id))
+            .map(|p| (p.id.clone(), p.display_name().to_string()))
+            .collect::<Vec<_>>()
+    } else {
+        connected_targets
     };
     if targets.is_empty() {
-        return Err("手机未连接".into());
+        return Err("没有已配对的设备".into());
     }
-    send_files_to_targets(engine, &targets, paths).await
+    send_files_to_targets(&engine, &sends, &targets, &paths, None).await
 }
 
 /// Explorer's "Send to → SyncBoard 手机" means phones, not every paired device.
-async fn send_files_to_phones(engine: &Arc<Engine>, paths: Vec<PathBuf>) -> Result<(), String> {
-    let targets = connected_phone_ids(engine);
+async fn send_files_to_phones(app: &AppHandle, paths: Vec<PathBuf>) -> Result<(usize, usize), String> {
+    let st = app.state::<App>();
+    let engine = st.engine.clone();
+    let sends = st.sends.clone();
+    let connected = engine.connected().into_iter().map(|(id, ..)| id).collect::<HashSet<_>>();
+    let mut targets = phone_targets(&engine, true);
     if targets.is_empty() {
-        return Err("手机未连接".into());
+        targets = phone_targets(&engine, false);
     }
-    log(&format!("[send] Explorer -> {} phone(s), {} file(s)", targets.len(), paths.len()));
-    send_files_to_targets(engine, &targets, paths).await
+    if targets.is_empty() {
+        return Err("没有已配对的手机".into());
+    }
+    log(&format!(
+        "[send] Explorer -> {} phone(s), {} file(s), connected={}",
+        targets.len(),
+        paths.len(),
+        targets.iter().filter(|(id, _)| connected.contains(id)).count()
+    ));
+    send_files_to_targets(&engine, &sends, &targets, &paths, None).await
 }
 
-fn connected_phone_ids(engine: &Arc<Engine>) -> Vec<String> {
+fn phone_targets(engine: &Arc<Engine>, connected_only: bool) -> Vec<(String, String)> {
     let connected: HashSet<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
     engine
         .peers()
         .into_iter()
-        .filter(|p| p.platform == "android" && p.app.is_none() && connected.contains(&p.id))
-        .map(|p| p.id)
+        .filter(|p| {
+            p.platform == "android"
+                && p.app.is_none()
+                && (!connected_only || connected.contains(&p.id))
+        })
+        .map(|p| (p.id.clone(), p.display_name().to_string()))
         .collect()
 }
 
-async fn send_files_to_targets(engine: &Arc<Engine>, targets: &[String], paths: Vec<PathBuf>) -> Result<(), String> {
-    for t in targets {
-        for p in &paths {
-            engine.send_file(t, p).await.map_err(|e| e.to_string())?;
+async fn send_files_to_targets(
+    engine: &Arc<Engine>,
+    sends: &send_queue::SendQueue,
+    targets: &[(String, String)],
+    paths: &[PathBuf],
+    album: Option<&str>,
+) -> Result<(usize, usize), String> {
+    let connected: HashSet<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
+    let mut sent = 0;
+    let mut queued = 0;
+    for (target, name) in targets {
+        if !connected.contains(target) {
+            queued += sends.enqueue(&[(target.clone(), name.clone())], paths, album);
+            continue;
+        }
+        for path in paths {
+            let result = if let Some(album) = album {
+                engine.send_gallery_file(target, path, album).await
+            } else {
+                engine.send_file(target, path).await
+            };
+            match result {
+                Ok(_) => sent += 1,
+                Err(e) => {
+                    log(&format!("[send] {target}: {e}; queued for retry"));
+                    queued += sends.enqueue(&[(target.clone(), name.clone())], std::slice::from_ref(path), album);
+                }
+            }
         }
     }
-    Ok(())
+    if sent + queued == 0 {
+        return Err("文件没有加入发送队列".into());
+    }
+    Ok((sent, queued))
+}
+
+fn drain_send_queue(app: &AppHandle, only_peer: Option<String>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let (engine, sends) = {
+            let st = app.state::<App>();
+            (st.engine.clone(), st.sends.clone())
+        };
+        let connected: HashSet<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
+        let peers: Vec<String> = match only_peer {
+            Some(peer) if connected.contains(&peer) => vec![peer],
+            Some(_) => Vec::new(),
+            None => connected.into_iter().collect(),
+        };
+        for peer in peers {
+            let claimed = sends.claim_ready(&peer);
+            if claimed.is_empty() {
+                continue;
+            }
+            log(&format!("[send] draining {} queued file(s) for {peer}", claimed.len()));
+            for item in claimed {
+                let path = PathBuf::from(&item.path);
+                let result = if let Some(album) = item.album.as_deref() {
+                    engine.send_gallery_file(&peer, &path, album).await
+                } else {
+                    engine.send_file(&peer, &path).await
+                };
+                match result {
+                    Ok(transfer) => sends.mark_transfer(item.id, &transfer),
+                    Err(e) => {
+                        sends.requeue(item.id);
+                        log(&format!("[send] queued {} still waiting: {e}", item.path));
+                    }
+                }
+            }
+        }
+    });
 }
 
 /// Auto-imports screenshots emitted by Windows into the phone's visible gallery.
 /// Existing files are recorded at startup so enabling the feature does not replay
 /// the user's screenshot history.
-fn spawn_screenshot_gallery(engine: Arc<Engine>) {
+fn spawn_screenshot_gallery(engine: Arc<Engine>, sends: Arc<send_queue::SendQueue>) {
     tauri::async_runtime::spawn(async move {
         let started = std::time::SystemTime::now();
         let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -641,7 +740,11 @@ fn spawn_screenshot_gallery(engine: Arc<Engine>) {
                 pending.clear();
                 continue;
             }
-            let targets = connected_phone_ids(&engine);
+            let mut targets = phone_targets(&engine, true);
+            let offline = targets.is_empty();
+            if offline {
+                targets = phone_targets(&engine, false);
+            }
             for path in files {
                 if seen.contains(&path) {
                     continue;
@@ -663,8 +766,21 @@ fn spawn_screenshot_gallery(engine: Arc<Engine>) {
                 if targets.is_empty() {
                     continue;
                 }
+                if offline {
+                    let queued = sends.enqueue(
+                        &targets,
+                        std::slice::from_ref(&path),
+                        Some("SyncBoard"),
+                    );
+                    if queued > 0 {
+                        log(&format!("[gallery] queued {} for {} offline phone(s)", path.display(), targets.len()));
+                        seen.insert(path.clone());
+                        pending.remove(&path);
+                    }
+                    continue;
+                }
                 let mut delivered = false;
-                for target in &targets {
+                for (target, _) in &targets {
                     match engine.send_gallery_file(target, &path, "SyncBoard").await {
                         Ok(_) => delivered = true,
                         Err(e) => log(&format!("[gallery] send {}: {e}", path.display())),
@@ -752,11 +868,18 @@ fn pick_files(app: AppHandle, peer: Option<String>) {
     app.dialog().file().set_title("选择要发送到手机的文件").pick_files(move |files| {
         let Some(files) = files else { return };
         let paths: Vec<PathBuf> = files.into_iter().filter_map(|f| f.into_path().ok()).collect();
-        let engine = a.state::<App>().engine.clone();
         let a2 = a.clone();
         tauri::async_runtime::spawn(async move {
-            if let Err(e) = send_files(&engine, peer, paths).await {
-                notify_ui(&a2, "toast", json!({"kind": "error", "text": e}));
+            match send_files(&a2, peer, paths).await {
+                Ok((sent, queued)) => {
+                    let text = match (sent, queued) {
+                        (_, 0) => format!("已开始发送 {sent} 个文件"),
+                        (0, q) => format!("设备离线，{q} 个文件已排队，上线后自动发送"),
+                        (s, q) => format!("已发送 {s} 个，离线排队 {q} 个"),
+                    };
+                    notify_ui(&a2, "toast", json!({"text": text}));
+                }
+                Err(e) => notify_ui(&a2, "toast", json!({"kind": "error", "text": e})),
             }
         });
     });
@@ -791,12 +914,13 @@ fn apply_pause(app: &AppHandle, st: &App, paused: bool, minutes: Option<u64>) {
 fn update_tray(app: &AppHandle) {
     let st = app.state::<App>();
     let n = st.engine.connected().len();
+    let pending = st.sends.pending_count();
     let tip = if st.sync.paused() {
         "SyncBoard · 已暂停同步".to_string()
     } else if n > 0 {
-        format!("SyncBoard · 已连接 {n} 台设备")
+        format!("SyncBoard · 已连接 {n} 台设备{}", if pending > 0 { format!(" · {pending} 个文件待发送") } else { String::new() })
     } else {
-        "SyncBoard · 等待手机连接".to_string()
+        format!("SyncBoard · 等待手机连接{}", if pending > 0 { format!(" · {pending} 个文件排队") } else { String::new() })
     };
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(tip));
@@ -814,10 +938,25 @@ fn on_engine_event(app: &AppHandle, ev: Event) {
                 log("[pair] auto accepted");
             }
         }
-        Event::PeerConnected { id, name, addr } => log(&format!("[peer] connected {name} {addr} ({id})")),
-        Event::PeerDisconnected { id } => log(&format!("[peer] disconnected {id}")),
+        Event::PeerConnected { id, name, addr } => {
+            log(&format!("[peer] connected {name} {addr} ({id})"));
+            drain_send_queue(app, Some(id.clone()));
+        }
+        Event::PeerDisconnected { id } => {
+            st.sends.requeue_peer(id);
+            log(&format!("[peer] disconnected {id}"));
+        }
         Event::Paired { id, name } => log(&format!("[pair] paired {name} ({id})")),
         Event::PairFailed { reason } => log(&format!("[pair] failed: {reason}")),
+        _ => {}
+    }
+    match &ev {
+        Event::FileDone { id, name, .. } if st.sends.complete_transfer(id) => {
+            log(&format!("[send] queued file delivered: {name}"));
+        }
+        Event::FileFailed { id, name, reason, .. } if st.sends.retry_transfer(id) => {
+            log(&format!("[send] queued file failed, will retry: {name}: {reason}"));
+        }
         _ => {}
     }
     match &ev {
@@ -1025,9 +1164,12 @@ fn handle_args(app: &AppHandle, args: &[String], first_launch: bool) {
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            if let Err(e) = send_files_to_phones(&engine, paths).await {
-                show_window(&app);
-                notify_ui(&app, "toast", json!({"kind": "error", "text": e}));
+            match send_files_to_phones(&app, paths).await {
+                Ok((sent, queued)) => log(&format!("[send] Explorer completed: sent={sent}, queued={queued}")),
+                Err(e) => {
+                    show_window(&app);
+                    notify_ui(&app, "toast", json!({"kind": "error", "text": e}));
+                }
             }
         });
     } else if !args.iter().any(|a| a == "--hidden") {
@@ -1226,11 +1368,12 @@ fn main() {
             let handle = app.handle().clone();
             app.manage(osfiles::Staged::default());
             std::thread::spawn(osfiles::clean_old);
+            let sends = Arc::new(send_queue::SendQueue::open(config_dir().join("send-queue.json")));
             let (engine, sync) = tauri::async_runtime::block_on(async {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 let engine = Engine::start(&config_dir(), PORT, tx).await?;
                 engine.set_fs_host(Arc::new(pcfs_host::WinFsHost));
-                spawn_screenshot_gallery(engine.clone());
+                spawn_screenshot_gallery(engine.clone(), sends.clone());
                 let h = handle.clone();
                 let history_handle = handle.clone();
                 let sync = syncboard_core::sync::start(
@@ -1246,6 +1389,7 @@ fn main() {
             app.manage(App {
                 engine,
                 sync,
+                sends,
                 transfers: Mutex::new(Vec::new()),
                 pair_requests: Mutex::new(Vec::new()),
                 notif_apps: Mutex::new(Vec::new()),
@@ -1273,6 +1417,7 @@ fn main() {
                 cloud_host::start_ws(app.handle().clone());
             }
             update_tray(app.handle());
+            drain_send_queue(app.handle(), None);
             spawn_auto_adb(app.handle().clone());
             handle_args(app.handle(), &args, true);
             Ok(())
