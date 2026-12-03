@@ -1,10 +1,11 @@
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 pub const QUICK: &str = "quick";
 static RETURN_HWND: AtomicIsize = AtomicIsize::new(0);
 static RETURN_FOCUS_HWND: AtomicIsize = AtomicIsize::new(0);
+static WINDOW_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(QUICK) {
@@ -12,6 +13,7 @@ pub fn show(app: &AppHandle) {
             dismiss_to_previous(app);
             return;
         }
+        WINDOW_GENERATION.fetch_add(1, Ordering::Relaxed);
         remember_foreground(app);
         let _ = window.show();
         let _ = window.set_focus();
@@ -37,7 +39,25 @@ pub fn show(app: &AppHandle) {
 pub fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(QUICK) {
         let _ = window.hide();
+        schedule_release(app);
     }
+}
+
+fn schedule_release(app: &AppHandle) {
+    let generation = WINDOW_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(15));
+        if WINDOW_GENERATION.load(Ordering::Relaxed) != generation {
+            return;
+        }
+        if let Some(window) = app.get_webview_window(QUICK) {
+            if !window.is_visible().unwrap_or(false) {
+                let _ = window.destroy();
+                eprintln!("[quick] released idle WebView");
+            }
+        }
+    });
 }
 
 pub fn dismiss_to_previous(app: &AppHandle) {
