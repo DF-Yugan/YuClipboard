@@ -82,6 +82,7 @@ class Engine(
     private val loops = ConcurrentHashMap<String, ConnLoop>()
     private val waiters = ConcurrentHashMap<String, Waiter>()
     private val seen = ArrayDeque<String>()
+    private val history = ClipHistory(File(appContext?.filesDir ?: File("/data/local/tmp/syncboard"), "clip-history.json"))
 
     /** Put a gallery URI on the clipboard without creating a second image in that album. */
     private fun setGalleryClip(uri: String): Boolean = if (systemSide) {
@@ -604,9 +605,13 @@ class Engine(
         if (clip.hash == lastHash) return
         lastHash = clip.hash
         when (clip) {
-            is Clip.Text -> if (s.syncText && clip.text.length <= MAX_TEXT) broadcast {
-                it.writer.write(Message.of("t" to "clip.text", "id" to Crypto.randomId(), "hash" to clip.hash,
-                    body = clip.text.toByteArray()))
+            is Clip.Text -> {
+                history.record(clip.text)
+                emit(JSONObject().put("event", "clipHistoryChanged"))
+                if (s.syncText && clip.text.length <= MAX_TEXT) broadcast {
+                    it.writer.write(Message.of("t" to "clip.text", "id" to Crypto.randomId(), "hash" to clip.hash,
+                        body = clip.text.toByteArray()))
+                }
             }
             is Clip.Image -> if (s.syncImages) broadcast { sendImage(it, clip) }
         }
@@ -622,9 +627,21 @@ class Engine(
         if (clip.hash == lastHash) return
         lastHash = clip.hash
         DaemonLog.i("clip from module: ${text.length} chars")
+        history.record(text)
+        emit(JSONObject().put("event", "clipHistoryChanged"))
         broadcast { it.writer.write(Message.of("t" to "clip.text", "id" to Crypto.randomId(), "hash" to clip.hash,
             body = text.toByteArray())) }
     }
+
+    fun clipHistory(): JSONObject = history.snapshot()
+
+    fun recopyClip(id: Long): Boolean {
+        val text = history.get(id) ?: return false
+        writeClip(text)
+        return true
+    }
+
+    fun clearClipHistory() = history.clear()
 
     private fun broadcast(action: (Session) -> Unit) {
         sessions.values.forEach { s ->
@@ -744,6 +761,8 @@ class Engine(
         markSync("lan")
         when (clip) {
             is Clip.Text -> {
+                history.record(clip.text)
+                emit(JSONObject().put("event", "clipHistoryChanged"))
                 val viaSystemUi = setClip?.invoke(clip.text) ?: false
                 if (!viaSystemUi) bridge.setText(clip.text)
             }

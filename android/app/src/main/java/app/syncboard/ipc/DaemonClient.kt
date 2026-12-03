@@ -179,6 +179,66 @@ class DaemonClient(private val context: Context) {
             }
         }
 
+        fun clipHistory(): JSONObject? = runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", PORT), 1000)
+                s.soTimeout = 5_000
+                val out = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                writePlain(
+                    out,
+                    JSONObject().put("cmd", "clipHistory")
+                        .put("token", LsposedSyncService.localToken ?: ""),
+                )
+                val input = DataInputStream(BufferedInputStream(s.getInputStream()))
+                while (true) {
+                    val reply = readPlain(input)
+                    if (reply.has("schema")) return@use reply
+                }
+                @Suppress("UNREACHABLE_CODE")
+                null
+            }
+        }.getOrNull()
+
+        fun recopyClip(id: Long): Boolean = runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", PORT), 1000)
+                s.soTimeout = 5_000
+                val out = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                writePlain(
+                    out,
+                    JSONObject().put("cmd", "recopyClip").put("id", id)
+                        .put("token", LsposedSyncService.localToken ?: ""),
+                )
+                val input = DataInputStream(BufferedInputStream(s.getInputStream()))
+                while (true) {
+                    val reply = readPlain(input)
+                    if (reply.has("ok")) return@use reply.optBoolean("ok")
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            }
+        }.getOrDefault(false)
+
+        fun clearClipHistory(): Boolean = runCatching {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", PORT), 1000)
+                s.soTimeout = 5_000
+                val out = DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                writePlain(
+                    out,
+                    JSONObject().put("cmd", "clearClipHistory")
+                        .put("token", LsposedSyncService.localToken ?: ""),
+                )
+                val input = DataInputStream(BufferedInputStream(s.getInputStream()))
+                while (true) {
+                    val reply = readPlain(input)
+                    if (reply.has("ok")) return@use reply.optBoolean("ok")
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            }
+        }.getOrDefault(false)
+
         /** Streams one file to the PC through the daemon. Blocking. */
         fun sendFile(context: Context, name: String, size: Long, input: InputStream, pc: String? = null,
                      onBytes: (Long) -> Unit = {}): Boolean =

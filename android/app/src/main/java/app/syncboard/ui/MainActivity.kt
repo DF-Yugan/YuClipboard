@@ -120,7 +120,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { Home, Scan, Settings }
+private enum class Screen { Home, History, Transfer, Settings, Scan }
+
+private fun Screen.isTab() = this != Screen.Scan
 
 /** A newer release found at startup (or by 检查更新), shared by the home banner and settings. */
 private object Updates {
@@ -149,6 +151,12 @@ private fun App(client: DaemonClient, scanAtStart: Boolean, theme: String, setTh
     var screen by remember { mutableStateOf(if (scanAtStart) Screen.Scan else Screen.Home) }
     var pairCode by remember { mutableStateOf<Pair<String, String>?>(null) }
     val discovered = remember { mutableStateListOf<JSONObject>() }
+    var history by remember { mutableStateOf<JSONObject?>(null) }
+    val transfers = remember { mutableStateListOf<JSONObject>() }
+
+    fun refreshHistory() {
+        thread { DaemonClient.clipHistory()?.let { history = it } }
+    }
 
     LaunchedEffect(client) {
         client.events.collect { ev ->
@@ -171,24 +179,51 @@ private fun App(client: DaemonClient, scanAtStart: Boolean, theme: String, setTh
                     Toast.makeText(ctx, "未能自动关闭调试，请在设置里手动关闭（手机服务不受影响）", Toast.LENGTH_LONG).show()
                 }
                 "unpairedByPc" -> Toast.makeText(ctx, "「${ev.optString("name")}」已移除这台手机", Toast.LENGTH_LONG).show()
-                "fileFailed" -> Toast.makeText(ctx, "${ev.optString("name")}：${ev.optString("reason")}", Toast.LENGTH_SHORT).show()
+                "fileFailed" -> {
+                    Toast.makeText(ctx, "${ev.optString("name")}：${ev.optString("reason")}", Toast.LENGTH_SHORT).show()
+                    transfers.removeAll { it.optString("id") == ev.optString("id") }
+                    transfers.add(0, JSONObject(ev.toString()))
+                    while (transfers.size > 30) transfers.removeAt(transfers.lastIndex)
+                }
+                "fileProgress", "fileDone" -> {
+                    transfers.removeAll { it.optString("id") == ev.optString("id") }
+                    transfers.add(0, JSONObject(ev.toString()))
+                    while (transfers.size > 30) transfers.removeAt(transfers.lastIndex)
+                }
+                "clipHistoryChanged" -> refreshHistory()
             }
         }
+    }
+
+    LaunchedEffect(screen) {
+        if (screen == Screen.History) refreshHistory()
     }
 
     LaunchedEffect(Unit) { Updates.checkOnce(appVersion(ctx)) }
 
     BackHandler(screen != Screen.Home) { screen = Screen.Home }
 
-    Box(Modifier.fillMaxSize().background(p.bg)) {
-        when (screen) {
-            Screen.Home -> HomeScreen(conn, client, discovered, onScan = { screen = Screen.Scan }, onSettings = { screen = Screen.Settings })
-            Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }) { uri ->
-                client.cmd("pairQr", "uri" to uri)
-                screen = Screen.Home
-                Toast.makeText(ctx, "正在配对…", Toast.LENGTH_SHORT).show()
+    Column(Modifier.fillMaxSize().background(p.bg)) {
+        Box(Modifier.weight(1f)) {
+            when (screen) {
+                Screen.Home -> HomeScreen(conn, client, discovered, onScan = { screen = Screen.Scan }, onSettings = { screen = Screen.Settings })
+                Screen.History -> HistoryScreen(history, onRefresh = ::refreshHistory, onClear = {
+                    thread {
+                        DaemonClient.clearClipHistory()
+                        history = JSONObject().put("schema", 1).put("items", org.json.JSONArray())
+                    }
+                })
+                Screen.Transfer -> TransferScreen(conn, transfers)
+                Screen.Settings -> SettingsScreen(conn, client, theme, setTheme, onBack = { screen = Screen.Home })
+                Screen.Scan -> ScanScreen(onBack = { screen = Screen.Home }) { uri ->
+                    client.cmd("pairQr", "uri" to uri)
+                    screen = Screen.Home
+                    Toast.makeText(ctx, "正在配对…", Toast.LENGTH_SHORT).show()
+                }
             }
-            Screen.Settings -> SettingsScreen(conn, client, theme, setTheme, onBack = { screen = Screen.Home })
+        }
+        if (screen.isTab()) {
+            MainTabBar(screen) { screen = it }
         }
     }
 
@@ -206,6 +241,157 @@ private fun App(client: DaemonClient, scanAtStart: Boolean, theme: String, setTh
             confirmButton = { TextButton({ pairCode = null }) { Text("关闭", color = p.ink) } },
             containerColor = p.surface,
         )
+    }
+}
+
+@Composable
+private fun MainTabBar(current: Screen, onSelect: (Screen) -> Unit) {
+    val p = LocalPalette.current
+    Column(Modifier.fillMaxWidth().background(p.surface).navigationBarsPadding()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(p.line))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceAround,
+        ) {
+            listOf(
+                Screen.Home to "首页",
+                Screen.History to "历史",
+                Screen.Transfer to "传输",
+                Screen.Settings to "设置",
+            ).forEach { (tab, label) ->
+                val selected = current == tab
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                        .clickable { onSelect(tab) }
+                        .padding(vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Dot(if (selected) p.ink else p.muted, if (selected) 7 else 5)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        label,
+                        fontSize = 11.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) p.ink else p.muted,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryScreen(history: JSONObject?, onRefresh: () -> Unit, onClear: () -> Unit) {
+    val p = LocalPalette.current
+    val ctx = LocalContext.current
+    val items = remember(history) {
+        val a = history?.optJSONArray("items")
+        (0 until (a?.length() ?: 0)).map { a!!.getJSONObject(it) }
+    }
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("YSync", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.muted, modifier = Modifier.weight(1f))
+            TextButton(onRefresh) { Text("刷新", color = p.ink) }
+        }
+        Text("历史", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp))
+        Text(
+            "手机本机保留最近 30 条文字，最长 1 天；验证码不会写入历史。",
+            fontSize = 13.sp,
+            color = p.muted,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 16.dp),
+        )
+        if (items.isEmpty()) {
+            Hint("还没有剪贴板历史")
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                SectionLabel("最近复制", Modifier.weight(1f))
+                TextButton(onClear) { Text("清空", color = p.muted) }
+            }
+            Group {
+                items.forEachIndexed { index, item ->
+                    if (index > 0) Divider()
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            thread {
+                                val ok = DaemonClient.recopyClip(item.optLong("id"))
+                                if (ok) (ctx as? MainActivity)?.runOnUiThread {
+                                    Toast.makeText(ctx, "已复制到剪贴板", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }.padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            item.optString("text").replace(Regex("\\s+"), " "),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 14.sp,
+                            color = p.ink,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text("复制", fontSize = 12.sp, color = p.muted)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun TransferScreen(conn: DaemonClient.Conn, transfers: List<JSONObject>) {
+    val p = LocalPalette.current
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        Text("YSync", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.muted, modifier = Modifier.padding(vertical = 14.dp))
+        Text("传输", style = androidx.compose.material3.MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp))
+        Text(
+            "文件接收、发送和投屏任务。大文件只走局域网。",
+            fontSize = 13.sp,
+            color = p.muted,
+            modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 16.dp),
+        )
+        if (transfers.isEmpty()) {
+            Hint("当前没有传输任务")
+        } else {
+            SectionLabel("最近任务")
+            Group {
+                transfers.forEachIndexed { index, t ->
+                    if (index > 0) Divider()
+                    val progress = if (t.optString("event") == "fileProgress") {
+                        val done = t.optLong("done")
+                        val total = t.optLong("total")
+                        if (total > 0) " · ${done * 100 / total}%" else ""
+                    } else ""
+                    ActionRow(
+                        t.optString("name", "文件"),
+                        when (t.optString("event")) {
+                            "fileProgress" -> if (t.optBoolean("incoming")) "接收中$progress" else "发送中$progress"
+                            "fileDone" -> if (t.optBoolean("incoming")) "已收到" else "已发送"
+                            else -> t.optString("reason", "传输失败")
+                        },
+                    ) {}
+                }
+            }
+        }
+        if (conn is DaemonClient.Conn.Running) {
+            val last = conn.status.optLong("lastSyncAt", 0L)
+            if (last > 0) {
+                Text(
+                    "最近同步 " + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date(last)),
+                    fontSize = 12.sp,
+                    color = p.muted,
+                    modifier = Modifier.padding(top = 16.dp, start = 4.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
