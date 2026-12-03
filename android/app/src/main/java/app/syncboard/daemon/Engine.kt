@@ -1094,8 +1094,13 @@ class Engine(
                             ib.out.close()
                             trimSoon()
                             if (ib.md.digest().toHex() == want) {
-                                if (!ib.quiet) emit(JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
-                                    .put("path", ib.file.path).put("incoming", true))
+                                if (!ib.quiet) {
+                                    emit(
+                                        JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
+                                            .put("path", ib.file.path).put("incoming", true),
+                                    )
+                                    notify?.invoke("文件已接收", "${ib.name} · 下载/SyncBoard")
+                                }
                             } else {
                                 ib.file.delete()
                                 emitFailed(id, ib.name, "校验失败")

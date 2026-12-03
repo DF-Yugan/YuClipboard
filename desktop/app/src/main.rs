@@ -590,7 +590,27 @@ async fn send_files(engine: &Arc<Engine>, peer: Option<String>, paths: Vec<PathB
     if targets.is_empty() {
         return Err("手机未连接".into());
     }
-    for t in &targets {
+    send_files_to_targets(engine, &targets, paths).await
+}
+
+/// Explorer's "Send to → SyncBoard 手机" means phones, not every paired device.
+async fn send_files_to_phones(engine: &Arc<Engine>, paths: Vec<PathBuf>) -> Result<(), String> {
+    let connected: Vec<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
+    let targets: Vec<String> = engine
+        .peers()
+        .into_iter()
+        .filter(|p| p.platform == "android" && p.app.is_none() && connected.contains(&p.id))
+        .map(|p| p.id)
+        .collect();
+    if targets.is_empty() {
+        return Err("手机未连接".into());
+    }
+    log(&format!("[send] Explorer -> {} phone(s), {} file(s)", targets.len(), paths.len()));
+    send_files_to_targets(engine, &targets, paths).await
+}
+
+async fn send_files_to_targets(engine: &Arc<Engine>, targets: &[String], paths: Vec<PathBuf>) -> Result<(), String> {
+    for t in targets {
         for p in &paths {
             engine.send_file(t, p).await.map_err(|e| e.to_string())?;
         }
@@ -919,7 +939,7 @@ fn handle_args(app: &AppHandle, args: &[String], first_launch: bool) {
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
-            if let Err(e) = send_files(&engine, None, paths).await {
+            if let Err(e) = send_files_to_phones(&engine, paths).await {
                 show_window(&app);
                 notify_ui(&app, "toast", json!({"kind": "error", "text": e}));
             }

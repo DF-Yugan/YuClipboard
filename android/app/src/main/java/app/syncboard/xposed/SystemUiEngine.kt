@@ -31,6 +31,7 @@ object SystemUiEngine {
     private const val TAG = "YuClipSysUI"
     private const val APP = "app.syncboard"
     private const val CLOUD_CHANNEL = "yuclipboard-cloud"
+    private const val FILES_CHANNEL = "syncboard-files"
 
     @Volatile var appContext: Context? = null
         private set
@@ -62,10 +63,11 @@ object SystemUiEngine {
         Cloud.configureOutbox(File(context.filesDir, "notif-outbox"))
         val config = Config.load(File(context.filesDir, "engine.json"))
         val bridge = ClipboardBridge(context)
-        val downloadDir = File(
+        val privateDownloadDir = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
             "SyncBoard",
-        ).apply { mkdirs() }
+        )
+        val downloadDir = receiveDirectory(privateDownloadDir)
 
         var server: IpcServer? = null
         val appUid = runCatching {
@@ -130,8 +132,16 @@ object SystemUiEngine {
     private fun postPhoneNotification(context: Context, title: String, text: String) {
         runCatching {
             val nm = context.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CLOUD_CHANNEL, "YuClipboard 云端", NotificationManager.IMPORTANCE_HIGH))
-            val n = Notification.Builder(context, CLOUD_CHANNEL)
+            val file = title == "文件已接收"
+            val channel = if (file) FILES_CHANNEL else CLOUD_CHANNEL
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    channel,
+                    if (file) "SyncBoard 文件" else "YuClipboard 云端",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ),
+            )
+            val n = Notification.Builder(context, channel)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(title.take(60))
                 .setContentText(text.take(300))
@@ -143,6 +153,38 @@ object SystemUiEngine {
                 .build()
             nm.notify(title.hashCode(), n)
         }.onFailure { log("phone notification failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    /**
+     * Public Downloads is visible in phone file managers. SystemUI is a
+     * privileged process, so it can write there directly; keep its private
+     * external directory only as a compatibility fallback.
+     */
+    private fun receiveDirectory(oldDir: File): File {
+        val public = File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            "SyncBoard",
+        )
+        val target = if (public.isDirectory || public.mkdirs()) public else oldDir
+        target.mkdirs()
+        if (target != oldDir) migrateDownloads(oldDir, target)
+        log("file receive directory: ${target.absolutePath}")
+        return target
+    }
+
+    /** Move files produced by older builds out of SystemUI's hidden app storage. */
+    private fun migrateDownloads(oldDir: File, target: File) {
+        val files = oldDir.listFiles()?.filter { it.isFile } ?: return
+        for (source in files) {
+            val dest = File(target, source.name)
+            if (dest.exists()) continue
+            val moved = runCatching {
+                if (!source.renameTo(dest)) source.copyTo(dest, overwrite = false)
+                source.delete()
+                true
+            }.getOrDefault(false)
+            if (moved) log("migrated received file: ${source.name}")
+        }
     }
 
     /** Try SystemUI-private storage first; a diagnostic mirror is only a last resort. */
