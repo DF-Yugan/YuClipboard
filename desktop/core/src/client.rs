@@ -91,12 +91,24 @@ pub async fn pair_code_full(
     platform: &str,
     on_code: impl FnOnce(&str),
 ) -> Result<(String, String, String, [u8; 32])> {
+    pair_code_full_from(addr, me, platform, crate::engine::PORT, on_code).await
+}
+
+/// Like [`pair_code_full`], but advertises the caller's actual listening port.
+pub async fn pair_code_full_from(
+    addr: &str,
+    me: &Identity,
+    platform: &str,
+    listen_port: u16,
+    on_code: impl FnOnce(&str),
+) -> Result<(String, String, String, [u8; 32])> {
     let mut s = TcpStream::connect(addr).await?;
     let ecdh = Ecdh::new();
     let nonce_c = crypto::random_bytes::<32>();
     write_plain(
         &mut s,
         &json!({"t":"pair","v":1,"mode":"code","id":me.id,"name":me.name,"platform":platform,
+                "port":listen_port,
                 "pub":B64.encode(ecdh.public),"nonce":B64.encode(nonce_c)}),
     )
     .await?;
@@ -121,6 +133,16 @@ pub async fn connect_session(
     me: &Identity,
     psk: &[u8],
 ) -> Result<(SecureReader<OwnedReadHalf>, SecureWriter<OwnedWriteHalf>)> {
+    connect_session_as(addr, me, psk, "android").await
+}
+
+/// Opens a session while claiming a platform. PC↔PC links use `"windows"`.
+pub async fn connect_session_as(
+    addr: &str,
+    me: &Identity,
+    psk: &[u8],
+    platform: &str,
+) -> Result<(SecureReader<OwnedReadHalf>, SecureWriter<OwnedWriteHalf>)> {
     let mut s = TcpStream::connect(addr).await?;
     s.set_nodelay(true)?;
     let nonce_c = crypto::random_bytes::<32>();
@@ -134,7 +156,7 @@ pub async fn connect_session(
     let (r, w) = s.into_split();
     let mut reader = SecureReader::new(r, RecordCipher::new(&s2c));
     let mut writer = SecureWriter::new(w, RecordCipher::new(&c2s));
-    writer.write(&Message::new(json!({"t":"auth","name":me.name,"platform":"android"}))).await?;
+    writer.write(&Message::new(json!({"t":"auth","name":me.name,"platform":platform}))).await?;
     let auth = reader.read().await?;
     if auth.kind() != "auth" {
         bail!("expected auth");

@@ -6,6 +6,7 @@ use crate::crypto::{self, Ecdh, RecordCipher};
 use crate::frame::{read_plain, write_plain, Message, SecureReader, SecureWriter, CHUNK_SIZE};
 use crate::pcfs::{self, FsHost};
 use crate::store::{Peer, Store};
+use crate::client::{self, Identity};
 use anyhow::{anyhow, bail, Context, Result};
 use base64::engine::general_purpose::{STANDARD as B64, URL_SAFE_NO_PAD as B64URL};
 use base64::Engine as _;
@@ -19,6 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot};
 
@@ -131,6 +133,8 @@ pub struct Engine {
     outbound: Mutex<HashMap<String, Outbound>>,
     /// Peers whose last handshake failed with a key mismatch.
     key_mismatch: Mutex<HashSet<String>>,
+    /// PC↔PC addresses with a connection attempt in flight.
+    pc_connecting: Mutex<HashSet<String>>,
     /// File-manager requests waiting for `fs.res`, by request id.
     fs_waiting: Mutex<HashMap<String, oneshot::Sender<FsReply>>>,
     pulls: Mutex<HashMap<String, Pull>>,
@@ -165,6 +169,7 @@ impl Engine {
             pending_pairs: Mutex::new(HashMap::new()),
             outbound: Mutex::new(HashMap::new()),
             key_mismatch: Mutex::new(HashSet::new()),
+            pc_connecting: Mutex::new(Default::default()),
             fs_waiting: Mutex::new(HashMap::new()),
             pulls: Mutex::new(HashMap::new()),
             done_waiting: Mutex::new(HashMap::new()),
@@ -202,6 +207,64 @@ impl Engine {
             Err(err) => eprintln!("[engine] discovery disabled: {err}"),
         }
         Ok(engine)
+    }
+
+    /// Keeps paired Windows peers connected over the LAN. The PC with the
+    /// lexicographically smaller id is the dialer, so both sides never initiate
+    /// the same link and replace each other's session in a loop.
+    pub fn start_pc_links(self: &Arc<Self>) {
+        let engine = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let my_id = engine.device_id();
+                let candidates: Vec<(String, String, String)> = engine.with_store(|s| {
+                    s.config
+                        .peers
+                        .iter()
+                        .filter(|p| p.platform == "windows" && p.last_addr.is_some())
+                        .map(|p| (p.id.clone(), p.last_addr.clone().unwrap_or_default(), p.psk.clone()))
+                        .collect()
+                });
+                for (id, addr, psk) in candidates {
+                    if my_id >= id
+                        || engine.sessions.lock().unwrap().contains_key(&id)
+                        || engine.key_mismatch.lock().unwrap().contains(&id)
+                    {
+                        continue;
+                    }
+                    let attempt = format!("{id}|{addr}");
+                    if !engine.pc_connecting.lock().unwrap().insert(attempt.clone()) {
+                        continue;
+                    }
+                    let e = engine.clone();
+                    tokio::spawn(async move {
+                        if let Err(err) = e.connect_pc_peer(&id, &addr, &psk).await {
+                            eprintln!("[pc-link] {addr}: {err:#}");
+                        }
+                        e.pc_connecting.lock().unwrap().remove(&attempt);
+                    });
+                }
+                tokio::time::sleep(Duration::from_secs(8)).await;
+            }
+        });
+    }
+
+    async fn connect_pc_peer(self: &Arc<Self>, peer_id: &str, addr: &str, psk_b64: &str) -> Result<()> {
+        if self.sessions.lock().unwrap().contains_key(peer_id) {
+            return Ok(());
+        }
+        let addr = if addr.contains(':') { addr.to_string() } else { format!("{addr}:{PORT}") };
+        let me = Identity { id: self.device_id(), name: self.device_name() };
+        let psk = B64.decode(psk_b64)?;
+        let connect = client::connect_session_as(&addr, &me, &psk, "windows");
+        let (reader, writer) = tokio::time::timeout(Duration::from_secs(10), connect)
+            .await
+            .map_err(|_| anyhow!("连接超时"))??;
+        let peer_addr = tokio::net::lookup_host(&addr)
+            .await?
+            .next()
+            .ok_or_else(|| anyhow!("设备地址无效"))?;
+        self.run_session(peer_id.to_string(), peer_addr, reader, writer).await
     }
 
     pub fn port(&self) -> u16 {
@@ -497,7 +560,7 @@ impl Engine {
     async fn handle_conn(self: &Arc<Self>, mut stream: TcpStream, addr: SocketAddr) -> Result<()> {
         let first = tokio::time::timeout(Duration::from_secs(10), read_plain(&mut stream)).await??;
         match first.get("t").and_then(Value::as_str) {
-            Some("pair") => self.handle_pair(stream, first).await,
+            Some("pair") => self.handle_pair(stream, addr, first).await,
             Some("hello") => self.handle_session(stream, addr, first).await,
             Some("adb_wake") => self.handle_wake(stream, addr, first).await,
             Some("adb_pair") => {
@@ -565,13 +628,18 @@ impl Engine {
         Ok(())
     }
 
-    async fn handle_pair(self: &Arc<Self>, mut stream: TcpStream, req: Value) -> Result<()> {
+    async fn handle_pair(self: &Arc<Self>, mut stream: TcpStream, addr: SocketAddr, req: Value) -> Result<()> {
         let field = |k: &str| req.get(k).and_then(Value::as_str).map(str::to_owned);
         let peer_id = field("id").ok_or_else(|| anyhow!("missing id"))?;
         let peer_name = field("name").unwrap_or_else(|| "Phone".into());
         let platform = field("platform").unwrap_or_else(|| "android".into());
         let mode = field("mode").unwrap_or_default();
         let app = field("app");
+        let advertised_addr = req
+            .get("port")
+            .and_then(Value::as_u64)
+            .and_then(|p| u16::try_from(p).ok())
+            .map(|p| format!("{}:{p}", addr.ip()));
         let pub_c = B64.decode(field("pub").unwrap_or_default())?;
         let nonce_c = B64.decode(field("nonce").unwrap_or_default())?;
         if nonce_c.len() != 32 {
@@ -640,7 +708,7 @@ impl Engine {
                 name: peer_name.clone(),
                 platform,
                 psk: B64.encode(psk),
-                last_addr: None,
+                last_addr: advertised_addr,
                 alias: None,
                 app,
             });
@@ -691,6 +759,22 @@ impl Engine {
         }
         self.key_mismatch.lock().unwrap().remove(&peer_id);
 
+        self.run_session(peer_id, addr, reader, writer).await
+    }
+
+    /// Registers an authenticated session, pumps messages until it drops, and
+    /// cleans up the transfer state. Shared by accepted phone/PC sessions and
+    /// outgoing PC↔PC connections.
+    async fn run_session(
+        self: &Arc<Self>,
+        peer_id: String,
+        addr: SocketAddr,
+        mut reader: SecureReader<OwnedReadHalf>,
+        mut writer: SecureWriter<OwnedWriteHalf>,
+    ) -> Result<()> {
+        let Some(peer) = self.store.lock().unwrap().peer(&peer_id).cloned() else {
+            bail!("unknown device {peer_id}");
+        };
         let (tx, mut rx) = mpsc::channel::<Message>(32);
         let gen = self.next.fetch_add(1, Ordering::Relaxed);
         self.sessions.lock().unwrap().insert(
@@ -700,7 +784,11 @@ impl Engine {
         {
             let mut s = self.store.lock().unwrap();
             if let Some(p) = s.config.peers.iter_mut().find(|p| p.id == peer_id) {
-                p.last_addr = Some(addr.ip().to_string());
+                // For a PC peer, keep the listening endpoint learned during
+                // pairing instead of replacing it with this TCP source port.
+                if p.platform != "windows" {
+                    p.last_addr = Some(addr.ip().to_string());
+                }
             }
             let _ = s.save();
         }

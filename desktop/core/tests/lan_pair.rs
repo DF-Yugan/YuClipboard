@@ -91,3 +91,81 @@ async fn rejected_code_pairing_reports_an_error() {
     assert!(res.is_err(), "pairing should have been rejected");
     reject.await.unwrap();
 }
+
+#[tokio::test]
+async fn paired_pcs_open_a_link_without_manual_connect() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let host = Engine::start(&temp_dir("auto-host"), 0, tx).await.unwrap();
+    let host_addr = format!("127.0.0.1:{}", host.port());
+    let accept_host = host.clone();
+    let accept = tokio::spawn(async move {
+        loop {
+            if let Some(Event::PairRequest { req, .. }) = rx.recv().await {
+                accept_host.answer_pair(req, true);
+                return;
+            }
+        }
+    });
+
+    let (jtx, mut jrx) = tokio::sync::mpsc::unbounded_channel();
+    let joiner = Engine::start(&temp_dir("auto-joiner"), 0, jtx).await.unwrap();
+    let me = Identity { id: joiner.device_id(), name: joiner.device_name() };
+    let (host_id, host_name, platform, psk) = tokio::time::timeout(
+        Duration::from_secs(10),
+        client::pair_code_full_from(&host_addr, &me, "windows", joiner.port(), |_| {}),
+    )
+    .await
+    .expect("pairing timed out")
+    .expect("pairing failed");
+    joiner.adopt_peer(&host_id, &host_name, &platform, psk, &host_addr).unwrap();
+    accept.await.unwrap();
+
+    host.start_pc_links();
+    joiner.start_pc_links();
+    let joiner_id = joiner.device_id();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let host_linked = host.connected().iter().any(|(id, ..)| id == &joiner_id);
+            let joiner_linked = joiner.connected().iter().any(|(id, ..)| id == &host_id);
+            if host_linked && joiner_linked {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("paired PCs did not connect automatically");
+
+    // The shared session must carry both clipboard data and files.
+    host.send_clip(syncboard_core::ClipContent::Text("pc-to-pc".into()));
+    let clip = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(Event::Clip { content, .. }) = jrx.recv().await {
+                break content;
+            }
+        }
+    })
+    .await
+    .expect("clipboard did not arrive");
+    assert_eq!(clip, syncboard_core::ClipContent::Text("pc-to-pc".into()));
+
+    let receive_dir = temp_dir("auto-receive");
+    std::fs::create_dir_all(&receive_dir).unwrap();
+    joiner.with_store(|s| {
+        s.config.settings.download_dir = Some(receive_dir.clone());
+        s.save().unwrap();
+    });
+    let source = temp_dir("auto-source").with_extension("txt");
+    std::fs::write(&source, b"p2p file").unwrap();
+    host.send_file(&joiner_id, &source).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(Event::FileDone { incoming: true, path: Some(path), .. }) = jrx.recv().await {
+                break path;
+            }
+        }
+    })
+    .await
+    .expect("file did not arrive");
+    assert_eq!(std::fs::read(receive_dir.join(source.file_name().unwrap())).unwrap(), b"p2p file");
+}

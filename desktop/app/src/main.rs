@@ -1122,6 +1122,7 @@ fn main() {
                 engine.set_fs_host(Arc::new(pcfs_host::WinFsHost));
                 let h = handle.clone();
                 let sync = syncboard_core::sync::start(engine.clone(), rx, move |ev| on_engine_event(&h, ev));
+                engine.start_pc_links();
                 Ok::<_, anyhow_like::Error>((engine, sync))
             })
             .map_err(|e| format!("无法启动：{e:#}（端口 {PORT} 是否被占用？）"))?;

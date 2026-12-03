@@ -114,13 +114,18 @@ pub fn lan_scan(app: AppHandle) -> Value {
 /// other side shows the request and confirms, this side shows the same code.
 #[tauri::command]
 pub async fn lan_pair(app: AppHandle, st: State<'_, App>, addr: String) -> Result<Value, String> {
+    let addr = if addr.contains(':') {
+        addr
+    } else {
+        format!("{addr}:{LAN_PORT}")
+    };
     let me = Identity {
         id: st.engine.device_id(),
         name: st.engine.device_name(),
     };
     let show = app.clone();
     let addr2 = addr.clone();
-    let pair = client::pair_code_full(&addr, &me, "windows", move |code| {
+    let pair = client::pair_code_full_from(&addr, &me, "windows", st.engine.port(), move |code| {
         let _ = show.emit("lanCode", json!({"code": code, "addr": addr2}));
     })
     .await

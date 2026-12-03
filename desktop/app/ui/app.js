@@ -52,9 +52,11 @@ function render() {
   $("syncLabel").textContent = s.paused ? "同步已暂停" : "同步已开启";
 
   const online = s.peers.filter((p) => p.connected);
-  // Phones running the SyncBoard app; file-manager apps (TwinFile) only browse this PC.
-  const phones = online.filter((p) => !p.app);
-  const appOnly = online.length > 0 && phones.length === 0;
+  // SyncBoard clients can exchange clipboard and files. TwinFile only browses this PC.
+  const syncDevices = online.filter((p) => !p.app);
+  const phones = syncDevices.filter((p) => p.platform !== "windows");
+  const computers = syncDevices.filter((p) => p.platform === "windows");
+  const appOnly = online.length > 0 && syncDevices.length === 0;
   const dot = $("statusDot");
   if (online.length) {
     dot.className = "dot on";
@@ -62,19 +64,23 @@ function render() {
     $("statusTitle").textContent = online.length === 1 ? online[0].name : online.map((p) => p.name).join("、");
     $("statusSub").textContent = appOnly
       ? "TwinFile 可以浏览这台电脑的文件。剪贴板同步、发送文件、文件管理和手机控制需要手机上安装 SyncBoard App"
-      : s.paused ? "同步已暂停，点右上角恢复" : "复制的文字和图片会自动出现在另一端";
+      : s.paused
+        ? "同步已暂停，点右上角恢复"
+        : computers.length
+          ? "电脑之间会自动同步剪贴板；点设备旁的「发送文件」可定向发送"
+          : "复制的文字和图片会自动出现在另一端";
   } else if (s.peers.length) {
     dot.className = "dot wait";
     $("statusLabel").textContent = "未连接";
-    $("statusTitle").textContent = "等待手机连接";
-    $("statusSub").textContent = "确认手机和电脑在同一网络，且手机端服务正在运行";
+    $("statusTitle").textContent = "等待设备连接";
+    $("statusSub").textContent = "确认设备在同一网络并能发现这台电脑";
   } else {
     dot.className = "dot";
     $("statusLabel").textContent = "未配对";
-    $("statusTitle").textContent = "还没有配对的手机";
-    $("statusSub").textContent = "点「添加手机」，用手机上的 SyncBoard 扫码";
+    $("statusTitle").textContent = "还没有配对的设备";
+    $("statusSub").textContent = "点「添加设备」，可配对新电脑或手机";
   }
-  $("sendBtn").disabled = phones.length === 0;
+  $("sendBtn").disabled = syncDevices.length === 0;
   $("filesBtn").disabled = appOnly;
   // The panel controls the phone picked in the device list (the first online one by default).
   renderPhone(panelTarget(), appOnly);
@@ -85,14 +91,14 @@ function render() {
   } else {
     peers.innerHTML = s.peers
       .map(
-        (p) => `<div class="item${p.connected && online.length > 1 ? " pickable" : ""}${p.id === phoneStatus?.id && online.length > 1 ? " picked" : ""}" data-pick="${esc(p.id)}">
+        (p) => `<div class="item${p.connected && phones.length > 1 && p.platform !== "windows" && !p.app ? " pickable" : ""}${p.id === phoneStatus?.id && phones.length > 1 ? " picked" : ""}" data-pick="${esc(p.id)}">
           <div class="meta">
             <div class="name">${esc(p.name)}${p.alias ? `<span class="model">${esc(p.model)}</span>` : ""}${p.app === "twinfile" ? `<span class="model">TwinFile</span>` : ""}</div>
-            <div class="sub"><span class="dot ${p.connected ? "on" : ""}"></span>${p.connected && p.app ? "在线 · 只能浏览电脑文件，其他功能需要 SyncBoard App" : p.connected ? "在线" : p.keyMismatch ? "配对信息不一致，请取消配对后重新扫码" : "离线"}${p.addr && !(p.keyMismatch && !p.connected) ? " · " + esc(p.addr) : ""}</div>
+            <div class="sub"><span class="dot ${p.connected ? "on" : ""}"></span>${p.connected && p.app ? "在线 · 只能浏览电脑文件" : p.connected ? `${p.platform === "windows" ? "电脑" : "手机"} · 在线` : p.keyMismatch ? "配对信息不一致，请取消配对后重新连接" : "离线"}${p.addr && !(p.keyMismatch && !p.connected) ? " · " + esc(p.addr) : ""}</div>
           </div>
           ${p.connected && p.app ? `<button class="btn small" disabled>发送文件</button>` : ""}
-          ${p.connected && !p.app ? `<button class="btn small" data-send="${esc(p.id)}">发送文件</button>
-          <button class="icon-btn" title="停止手机服务" data-stop="${esc(p.id)}" data-name="${esc(p.name)}"><svg viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M12 3v8M6.3 6.8a8 8 0 1011.4 0"/></svg></button>` : ""}
+          ${p.connected && !p.app ? `<button class="btn small" data-send="${esc(p.id)}">发送文件</button>${p.platform === "windows" ? "" : `
+          <button class="icon-btn" title="停止手机服务" data-stop="${esc(p.id)}" data-name="${esc(p.name)}"><svg viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M12 3v8M6.3 6.8a8 8 0 1011.4 0"/></svg></button>`}` : ""}
           <button class="icon-btn" title="备注" data-alias="${esc(p.id)}"><svg viewBox="0 0 24 24" style="width:15px;height:15px"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
           <button class="icon-btn" title="取消配对" data-unpair="${esc(p.id)}" data-name="${esc(p.name)}"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7"/></svg></button>
         </div>`
@@ -158,7 +164,9 @@ function lanRow(d) {
   const who = document.createElement("span");
   who.className = "who";
   const label = d.name || d.id;
-  who.innerHTML = `${esc(label)} <span class="sub">${esc(d.platform || "")}${d.addr ? " · " + esc(d.addr) : ""}</span>`;
+  const platform = d.platform === "windows" ? "电脑" : d.platform === "android" ? "手机" : d.platform || "设备";
+  const endpoint = d.addr ? `${d.addr}${d.port ? `:${d.port}` : ""}` : "";
+  who.innerHTML = `${esc(label)} <span class="sub">${esc(platform)}${endpoint ? " · " + esc(endpoint) : ""}</span>`;
   const btn = document.createElement("button");
   btn.className = "btn small";
   btn.textContent = "配对";
@@ -167,11 +175,12 @@ function lanRow(d) {
       toast("这个设备没有可用地址，请手动扫描一次");
       return;
     }
+    const endpoint = d.addr.includes(":") ? d.addr : `${d.addr}:${d.port || 53317}`;
     btn.disabled = true;
     btn.textContent = "配对中…";
     try {
-      const r = await invoke("lan_pair", { addr: d.addr });
-      toast(`已与 ${r.name} 配对`);
+      const r = await invoke("lan_pair", { addr: endpoint });
+      toast(`已与 ${r.name} 配对，正在建立连接`);
       refresh();
     } catch (e) {
       toast(String(e));
@@ -201,13 +210,13 @@ function renderLan(list) {
 const DISCOVERING_TEXT = "正在搜索局域网设备…";
 
 window.addEventListener("DOMContentLoaded", () => {
-  listen("lan", (e) => tab === "app" && renderLan(e.payload.devices)).catch(() => {});
+  listen("lan", (e) => tab === "lan" && renderLan(e.payload.devices)).catch(() => {});
   listen("lanScan", (e) => {
     const items = (e.payload.hosts || []).map((h) => ({ addr: h, name: "未知设备", platform: "windows" }));
     renderLan(items);
     if (!items.length) toast("本网段没有发现设备");
   }).catch(() => {});
-  listen("lanCode", (e) => toast(`配对码 ${e.payload.code} · 请在对方电脑上点允许`)).catch(() => {});
+  listen("lanCode", (e) => toast(`配对码 ${e.payload.code} · 请在对方电脑上确认`)).catch(() => {});
   const scan = $("lanScan");
   if (scan) scan.onclick = () => { toast("正在扫描本网段…"); invoke("lan_scan").catch((e) => toast(String(e))); };
 });
@@ -226,9 +235,10 @@ function setStatus(stage, text) {
 async function showTab(name) {
   tab = name;
   // On-demand LAN discovery: only the add-device panel searches for devices.
-  invoke("lan_discover", { enable: name === "app" }).catch(() => {});
-  if (name !== "app") $("lanList") && ($("lanList").innerHTML = "");
-  document.querySelectorAll(".stepper li").forEach((li) => li.classList.toggle("on", li.dataset.step === (name === "install" ? "2" : "1")));
+  invoke("lan_discover", { enable: name === "lan" }).catch(() => {});
+  if (name !== "lan") $("lanList") && ($("lanList").innerHTML = "");
+  const step = name === "install" ? "2" : name === "lan" ? "3" : "1";
+  document.querySelectorAll(".stepper li").forEach((li) => li.classList.toggle("on", li.dataset.step === step));
   document.querySelectorAll("[data-pane]").forEach((p) => (p.hidden = p.dataset.pane !== name));
   clearInterval(qrTimer);
   setStatus("", "");
@@ -507,8 +517,8 @@ setTimeout(() => {
 let phoneStatus = null; // { id, ... } of the phone the panel shows
 let panelPeer = null;
 function panelTarget() {
-  // File-manager apps (TwinFile) have no phone controls.
-  const online = (state?.peers || []).filter((p) => p.connected && !p.app);
+  // Phone controls only apply to Android clients, never a paired computer or TwinFile.
+  const online = (state?.peers || []).filter((p) => p.connected && !p.app && p.platform !== "windows");
   return online.find((p) => p.id === panelPeer) || online[0];
 }
 $("peers").addEventListener("click", (e) => {
