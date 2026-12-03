@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -741,12 +742,19 @@ private fun SettingsScreen(
     var cloudHistory by remember { mutableStateOf<JSONObject?>(null) }
     var bindCloud by remember { mutableStateOf(false) }
     var bindCode by remember { mutableStateOf("") }
+    var aiKeySet by remember { mutableStateOf(false) }
+    var aiEnabled by remember { mutableStateOf(true) }
+    var showAiKey by remember { mutableStateOf(false) }
+    var aiKey by remember { mutableStateOf("") }
     fun cloudCmd(vararg kv: Pair<String, Any?>) {
         val o = JSONObject().put("cmd", "cloud")
         kv.forEach { (k, v) -> o.put(k, v) }
         client.send(o)
     }
-    LaunchedEffect(Unit) { cloudCmd("action" to "status") }
+    LaunchedEffect(Unit) {
+        cloudCmd("action" to "status")
+        cloudCmd("action" to "aiStatus")
+    }
     LaunchedEffect(client) {
         client.events.collect { ev ->
             when (ev.optString("event")) {
@@ -758,6 +766,12 @@ private fun SettingsScreen(
                 }
                 "cloudHistory" -> cloudHistory = ev.optJSONObject("data")
                 "cloudMail" -> Toast.makeText(ctx, "邮箱连接正常，已保存", Toast.LENGTH_SHORT).show()
+                "cloudAi" -> {
+                    val d = ev.optJSONObject("data")
+                    aiKeySet = d?.optBoolean("ai_key_set") == true
+                    aiEnabled = d?.optBoolean("ai_enabled") != false
+                    Toast.makeText(ctx, if (aiKeySet) "AI Key 已保存" else "AI Key 已清除", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -852,6 +866,18 @@ private fun SettingsScreen(
                 cloudCmd("action" to "set", "settings" to JSONObject().put("cloudNotif", it))
             }
             Divider()
+            ActionRow(
+                "DeepSeek AI",
+                when {
+                    !aiEnabled -> "AI 已关闭，当前使用规则摘要"
+                    aiKeySet -> "Key 已配置，点击更换"
+                    else -> "未配置 Key，当前使用规则摘要"
+                },
+            ) {
+                aiKey = ""
+                showAiKey = true
+            }
+            Divider()
             val days = cloud?.optInt("retention", 30) ?: 30
             ActionRow("云端历史留存", if (days <= 0) "永久保留，可随时手动清理" else "$days 天后自动删除，可随时手动清理") {
                 val next = when (days) { 1 -> 3; 3 -> 7; 7 -> 30; 30 -> 90; 90 -> 0; else -> 1 }
@@ -885,6 +911,36 @@ private fun SettingsScreen(
                 Divider()
                 Hint("连接问题：" + cloud?.optString("lastError").orEmpty())
             }
+        }
+
+        if (showAiKey) {
+            AlertDialog(
+                onDismissRequest = { showAiKey = false },
+                title = { Text("DeepSeek API Key") },
+                text = {
+                    Column {
+                        Text(
+                            "Key 会通过 HTTPS 签名请求保存在服务器 SQLite 中，手机只显示是否已配置。留空保存会清除 Key。",
+                            fontSize = 13.sp, color = p.muted, lineHeight = 19.sp,
+                        )
+                        OutlinedTextField(
+                            value = aiKey,
+                            onValueChange = { aiKey = it },
+                            singleLine = true,
+                            label = { Text("sk-...") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        cloudCmd("action" to "setAiKey", "key" to aiKey.trim())
+                        showAiKey = false
+                    }) { Text("保存") }
+                },
+                dismissButton = { TextButton({ showAiKey = false }) { Text("取消") } },
+            )
         }
 
         if (bindCloud) {

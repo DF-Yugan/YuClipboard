@@ -759,12 +759,15 @@ $("hotkeySheet").onclick = (e) => {
 
 // ---------- cloud relay ----------
 let cloud = null;
+let cloudAi = null;
 
 async function refreshCloud() {
   try {
     cloud = await invoke("cloud_status");
+    if (cloud?.bound) cloudAi = await invoke("cloud_server_settings");
   } catch (e) {
     cloud = null;
+    cloudAi = null;
   }
   renderCloud();
 }
@@ -781,6 +784,9 @@ function renderCloud() {
   $("cloudPill").hidden = !cloud.connected;
   $("cloudNotif").checked = !!cloud.notifications;
   $("cloudMail").checked = !!cloud.mail;
+  $("cloudAiHint").textContent = cloudAi
+    ? (cloudAi.ai_key_set ? "Key 已配置，当前使用 AI 摘要" : "未配置 Key，当前使用规则摘要")
+    : "绑定并连接服务器后可配置";
   $("cloudBindBtn").textContent = cloud.bound ? "重新绑定" : "绑定";
   $("cloudDeviceHint").textContent = cloud.bound
     ? `已绑定 ${cloud.device}${cloud.connected ? " · 云端在线" : cloud.lastError ? ` · ${cloud.lastError}` : " · 离线"}`
@@ -840,22 +846,38 @@ $("cloudCodeOk").onclick = async () => {
   }
 };
 $("cloudNotif").onchange = async (e) => {
-  cloud = await invoke("cloud_update_prefs", { notifications: e.target.checked, retention: null, mail: null });
+  cloud = await invoke("cloud_update_prefs", { notifications: e.target.checked, retention: null, mail: null, deepseekKey: null });
   renderCloud();
 };
 $("cloudMail").onchange = async (e) => {
   try {
-    cloud = await invoke("cloud_update_prefs", { notifications: null, retention: null, mail: e.target.checked });
+    cloud = await invoke("cloud_update_prefs", { notifications: null, retention: null, mail: e.target.checked, deepseekKey: null });
     renderCloud();
   } catch (err) {
     toast(String(err), "error");
     refreshCloud();
   }
 };
+$("cloudAiBtn").onclick = () => {
+  const row = $("cloudAiRow");
+  row.hidden = !row.hidden;
+  if (!row.hidden) $("cloudAiKey").focus();
+};
+$("cloudAiSave").onclick = async () => {
+  try {
+    await invoke("cloud_update_prefs", { notifications: null, retention: null, mail: null, deepseekKey: $("cloudAiKey").value.trim() });
+    $("cloudAiKey").value = "";
+    $("cloudAiRow").hidden = true;
+    await refreshCloud();
+    toast("AI Key 已更新");
+  } catch (e) {
+    toast(String(e), "error");
+  }
+};
 $("cloudRetention").onclick = async (e) => {
   const b = e.target.closest("button[data-days]");
   if (!b) return;
-  cloud = await invoke("cloud_update_prefs", { notifications: null, retention: Number(b.dataset.days), mail: null });
+  cloud = await invoke("cloud_update_prefs", { notifications: null, retention: Number(b.dataset.days), mail: null, deepseekKey: null });
   renderCloud();
 };
 $("cloudHistoryBtn").onclick = loadCloudHistory;

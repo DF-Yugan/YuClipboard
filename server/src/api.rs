@@ -602,7 +602,13 @@ pub async fn settings_get(State(state): State<AppState>) -> Response {
         "retention_days": retention,
         "retention_choices": RETENTION_CHOICES,
         "ai_enabled": ai_enabled,
-        "ai_key_set": state.cfg.deepseek_key.is_some(),
+        "ai_key_set": state
+            .store
+            .setting("deepseek_key")
+            .ok()
+            .flatten()
+            .is_some_and(|k| !k.trim().is_empty())
+            || state.cfg.deepseek_key.is_some(),
         "mail_enabled": mail_enabled,
         "mail_user": if mail_user.is_empty() { Value::Null } else { json!(mask_user(&mail_user)) },
         "mail_pass_set": mail_pass_set,
@@ -617,6 +623,7 @@ pub async fn settings_get(State(state): State<AppState>) -> Response {
 pub struct SettingsBody {
     pub retention_days: Option<i64>,
     pub ai_enabled: Option<bool>,
+    pub deepseek_key: Option<String>,
     pub mail_enabled: Option<bool>,
     pub mail_quiet: Option<bool>,
     pub mail_quiet_start: Option<i64>,
@@ -639,6 +646,16 @@ pub async fn settings_set(State(state): State<AppState>, Json(body): Json<Settin
     }
     if let Some(ai) = body.ai_enabled {
         let _ = state.store.set_setting("ai_enabled", if ai { "1" } else { "0" });
+    }
+    if let Some(key) = body.deepseek_key {
+        let key = key.trim();
+        if !key.is_empty() && key.len() < 12 {
+            return api_error(StatusCode::BAD_REQUEST, "bad_ai_key", "DeepSeek Key 格式不正确");
+        }
+        if let Err(e) = state.store.set_setting("deepseek_key", key) {
+            tracing::error!(error = %e, "set AI key failed");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "db_error", "database error");
+        }
     }
     if let Some(mail) = body.mail_enabled {
         let _ = state.store.set_setting("mail_enabled", if mail { "1" } else { "0" });

@@ -138,6 +138,7 @@ pub fn cloud_update_prefs(
     notifications: Option<bool>,
     retention: Option<i64>,
     mail: Option<bool>,
+    deepseek_key: Option<String>,
 ) -> Result<Value, String> {
     let mut server_body = serde_json::Map::new();
     if let Some(n) = notifications {
@@ -162,6 +163,9 @@ pub fn cloud_update_prefs(
             let _ = s.save();
         });
         server_body.insert("mail_enabled".into(), json!(m));
+    }
+    if let Some(key) = deepseek_key {
+        server_body.insert("deepseek_key".into(), json!(key.trim()));
     }
     if !server_body.is_empty() {
         if let Ok(c) = client_for(&st) {

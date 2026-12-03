@@ -315,6 +315,16 @@ class Engine(
             try {
                 when (action) {
                     "status" -> emit(JSONObject().put("event", "cloud").put("cloud", cloudStatus()))
+                    "aiStatus" -> {
+                        val data = Cloud.serverSettings(config.settings)
+                        emit(JSONObject().put("event", "cloudAi").put("data", data))
+                    }
+                    "setAiKey" -> {
+                        val key = req.optString("key").trim()
+                        Cloud.updateServer(config.settings, JSONObject().put("deepseek_key", key))
+                        val data = Cloud.serverSettings(config.settings)
+                        emit(JSONObject().put("event", "cloudAi").put("data", data))
+                    }
                     "enroll" -> {
                         val code = req.optString("code").trim()
                         if (!Regex("""\d{6}""").matches(code)) throw RuntimeException("请输入 6 位数字绑定码")

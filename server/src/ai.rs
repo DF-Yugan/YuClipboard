@@ -34,7 +34,13 @@ pub async fn summarize(
 
     let mut summary = None;
     if ai_enabled {
-        if let Some(key) = cfg.deepseek_key.clone() {
+        let key = store
+            .setting("deepseek_key")
+            .ok()
+            .flatten()
+            .filter(|k| !k.trim().is_empty())
+            .or_else(|| cfg.deepseek_key.clone());
+        if let Some(key) = key {
             let prompt = cfg.prompt().unwrap_or_default();
             let input = format!("应用：{app}\n标题：{title}\n正文：{text}");
             let result = tokio::task::spawn_blocking(move || call_deepseek(&key, &prompt, &input))

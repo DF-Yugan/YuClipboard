@@ -174,9 +174,10 @@
 - 云端已绑定时，短信/通知只走服务器 AI/规则摘要再扇出所有电脑，不再同时发一份局域网原始通知，避免桌面双 toast。
 - 手机通知事件先写 `files/notif-outbox/` 持久队列，再签名上传；失败每 30 秒重试，成功后删除。
 - Android/Windows 检查更新已切到自有 `/v1/update`；没有发布清单时返回 `version=null`，不会访问 GitHub。
+- DeepSeek Key 可在 Android/Windows 云端设置中填写；HTTPS 签名请求写入服务器 SQLite，客户端只显示 `ai_key_set`，不回显明文。AI 调用优先使用数据库 Key，再回退 `DEEPSEEK_API_KEY` 环境变量。
 - 锁屏写入按顺序暂存，解锁后重放并回读；已验证连续两条最终为最后一条。
 - 截图直接复用原 MediaStore URI，不再额外生成 `yuclip-clipboard.jpg`。电脑发来的图片写入 `Pictures/YuClipboard/` 的 JPEG MediaStore 项。
 - App 首页显示最近同步时间和局域网/云端通道；云端状态不再提供会停掉业务的 `cloudEnabled` 开关。
 - QQ 邮件免打扰已实现并部署，默认 22:00–08:00；静默时仍保存历史，不推送、不自动写验证码。服务器备份：部署时 `clip-server.bak-*`。
 - QQ 的系统原生图片粘贴在此 HyperOS 上即使使用系统相册原生复制也无法发送，微信正常；已挂起，不要再用修改 URI 的方式反复试。
-- 当前仍有未完成：DeepSeek Key、两台电脑实机多端回归、release 包、内部广播鉴权、桌面最近同步显示、更新清单实际发布文件。
+- 当前仍有未完成：两台电脑实机多端回归、release 签名与发布文件、内部广播鉴权。DeepSeek Key 已提供设置入口，等待用户填写并做真机 AI 验收。

@@ -118,6 +118,8 @@
         <div class="row"><span>最近同步<small id="cloudLastSync">尚未收到云端消息</small></span></div>
         <div class="row" id="cloudCodeRow" hidden><span>绑定码<input class="field" id="cloudCode" inputmode="numeric" maxlength="6" placeholder="6 位数字" style="margin:6px 0 0" /></span><button class="btn small ink" id="cloudCodeOk">确认</button></div>
         <label class="row"><span>通知推送到电脑<small>手机通知和邮件摘要会以 Windows 通知显示；验证码直接进剪贴板</small></span><span class="switch"><input type="checkbox" id="cloudNotif" /><i></i></span></label>
+        <div class="row"><span>DeepSeek AI<small id="cloudAiHint">检查中…</small></span><button class="btn small" id="cloudAiBtn">配置 Key</button></div>
+        <div class="row" id="cloudAiRow" hidden><span>API Key<input class="field" id="cloudAiKey" type="password" placeholder="sk-..." style="margin:6px 0 0" /></span><button class="btn small ink" id="cloudAiSave">保存</button></div>
         <label class="row"><span>同步 QQ 邮箱<small>服务器收信后摘要推送到电脑和手机；验证码写两端剪贴板</small></span><span class="switch"><input type="checkbox" id="cloudMail" /><i></i></span></label>
         <div class="row"><span>历史留存<small>服务器上的通知摘要保存多久</small></span>
           <span class="segmented" id="cloudRetention">
