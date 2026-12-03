@@ -1023,16 +1023,18 @@ function renderAudio() {
     return;
   }
   const devices = Array.isArray(audioState.devices) ? audioState.devices : [];
-  const outputs = devices.filter((d) => d.kind === "output");
-  const inputs = devices.filter((d) => d.kind === "input");
+  // Keep the panel focused on usable endpoints. Inactive devices remain in the
+  // backend snapshot for diagnostics and future routing, but are hidden here.
+  const outputs = devices.filter((d) => d.kind === "output" && d.state === "active");
+  const inputs = devices.filter((d) => d.kind === "input" && d.state === "active");
   const outputValue = outputs.find((d) => d.defaultRoles.includes("multimedia"))?.id || outputs.find((d) => d.defaultRoles.length)?.id || "";
   const inputValue = inputs.find((d) => d.defaultRoles.includes("communications"))?.id || inputs.find((d) => d.defaultRoles.length)?.id || "";
   $("audioDefaultOutput").innerHTML = `<option value="">未设置</option>${audioDeviceOptions(devices, "output")}`;
   $("audioDefaultInput").innerHTML = `<option value="">未设置</option>${audioDeviceOptions(devices, "input")}`;
   $("audioDefaultOutput").value = outputValue;
   $("audioDefaultInput").value = inputValue;
-  $("audioOutputList").innerHTML = outputs.length ? outputs.map(audioDeviceRow).join("") : `<div class="empty">没有检测到输出设备</div>`;
-  $("audioInputList").innerHTML = inputs.length ? inputs.map(audioDeviceRow).join("") : `<div class="empty">没有检测到输入设备</div>`;
+  $("audioOutputList").innerHTML = outputs.length ? outputs.map(audioDeviceRow).join("") : `<div class="empty">没有在线的输出设备</div>`;
+  $("audioInputList").innerHTML = inputs.length ? inputs.map(audioDeviceRow).join("") : `<div class="empty">没有在线的输入设备</div>`;
   hint.textContent = audioBusy ? "正在应用音频设置…" : "设备和设置已同步";
   hint.hidden = false;
   controls.hidden = false;
