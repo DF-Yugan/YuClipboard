@@ -89,8 +89,7 @@ fn update_info() -> Result<serde_json::Value, String> {
 
 pub fn latest_version() -> Result<String, String> {
     let info = update_info()?;
-    let v = info["version"].as_str().map(str::to_owned)
-        .ok_or_else(|| "服务器尚未发布桌面更新".to_string())?;
+    let v = info["version"].as_str().map(str::to_owned).unwrap_or_else(|| "0.0.0".into());
     if version_tuple(&v).is_empty() {
         Err("服务器尚未发布桌面更新".into())
     } else {

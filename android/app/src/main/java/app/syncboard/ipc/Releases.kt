@@ -80,7 +80,7 @@ object Releases {
         val text = conn.inputStream.bufferedReader().use { it.readText() }
         val data = JSONObject(text).getJSONObject("data")
         val latest = data.optString("version").takeIf { it.matches(Regex("[0-9.]+")) }
-            ?: error("服务器尚未发布手机更新")
+            ?: return Info("0.0.0", "", "", BASE)
         val result = Info(
             latest,
             data.optString("url"),

@@ -53,8 +53,7 @@
 
 ## 3. 客户端现状
 
-- 桌面 0.5.0，安装包 `desktop/dist/SyncBoard-Setup-0.5.0.exe`（已安装；版本号 0.5.0 全处一致）。
-- 安卓 0.5.0，release APK `android/app/build/outputs/apk/release/app-release.apk`。
+- 当前代码版本 0.6.0；正式签名尚未配置。0.6.0 Android 当前可安装产物是 debug APK，Windows/Android release 包待签名后生成。
 - 已跑通（真机验证过）：局域网文字双向、局域网图片「电脑 → 手机」落盘、云端通知摘要推电脑、验证码写电脑剪贴板、QQ 邮件双端推送并以验证码形式写电脑剪贴板、离线补发、断网重连（约 2–3 s）、中继 `text_only`、历史/留存/清理、绑定码 enroll。
 - 未完成/回归中：图片「手机 → 电脑」、截图自动复制、锁屏时远程写入、微信/QQ 粘贴体验、云端多电脑推送、应用内检查更新。
 
