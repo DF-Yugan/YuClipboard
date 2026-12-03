@@ -561,6 +561,12 @@ impl Engine {
         let first = tokio::time::timeout(Duration::from_secs(10), read_plain(&mut stream)).await??;
         match first.get("t").and_then(Value::as_str) {
             Some("pair") => self.handle_pair(stream, addr, first).await,
+            // LAN discovery probes are deliberately unauthenticated. They only
+            // establish that a SyncBoard engine is listening; pairing still
+            // requires the 6-digit confirmation flow.
+            Some("hello") if first.get("id").and_then(Value::as_str) == Some("probe") => {
+                write_plain(&mut stream, &json!({"t":"hello","v":1,"probe":true})).await
+            }
             Some("hello") => self.handle_session(stream, addr, first).await,
             Some("adb_wake") => self.handle_wake(stream, addr, first).await,
             Some("adb_pair") => {

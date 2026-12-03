@@ -2,18 +2,18 @@
 Unicode true
 SetCompressor /SOLID lzma
 Name "SyncBoard"
-OutFile "E:\Vibe Coding\clipbridge\desktop\dist\SyncBoard-Setup-0.6.1.exe"
+OutFile "E:\Vibe Coding\clipbridge\desktop\dist\SyncBoard-Setup-0.6.2.exe"
 InstallDir "$LOCALAPPDATA\Programs\SyncBoard"
 InstallDirRegKey HKCU "Software\SyncBoard" "InstallDir"
 RequestExecutionLevel user
 Icon "E:\Vibe Coding\clipbridge\desktop\app\icons\icon.ico"
 UninstallIcon "E:\Vibe Coding\clipbridge\desktop\app\icons\icon.ico"
 
-VIProductVersion "0.6.1.0"
+VIProductVersion "0.6.2.0"
 VIAddVersionKey "ProductName" "SyncBoard"
 VIAddVersionKey "FileDescription" "SyncBoard 剪贴板同步"
-VIAddVersionKey "FileVersion" "0.6.1"
-VIAddVersionKey "ProductVersion" "0.6.1"
+VIAddVersionKey "FileVersion" "0.6.2"
+VIAddVersionKey "ProductVersion" "0.6.2"
 VIAddVersionKey "LegalCopyright" ""
 
 !include "MUI2.nsh"
@@ -34,7 +34,7 @@ Section "Install"
   CreateShortcut "$DESKTOP\SyncBoard.lnk" "$INSTDIR\syncboard.exe"
   WriteRegStr HKCU "Software\SyncBoard" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyncBoard" "DisplayName" "SyncBoard"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyncBoard" "DisplayVersion" "0.6.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyncBoard" "DisplayVersion" "0.6.2"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyncBoard" "DisplayIcon" "$INSTDIR\syncboard.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyncBoard" "Publisher" "SyncBoard"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\SyncBoard" "UninstallString" "$INSTDIR\uninstall.exe"

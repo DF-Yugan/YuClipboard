@@ -2,8 +2,10 @@
 //! claims platform "windows", and records the peer with `adopt_peer`.
 
 use std::time::Duration;
+use std::net::{IpAddr, Ipv4Addr};
 use syncboard_core::client::{self, Identity};
 use syncboard_core::crypto;
+use syncboard_core::discovery;
 use syncboard_core::{Engine, Event};
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -90,6 +92,19 @@ async fn rejected_code_pairing_reports_an_error() {
     .map(|_| ());
     assert!(res.is_err(), "pairing should have been rejected");
     reject.await.unwrap();
+}
+
+#[tokio::test]
+async fn engine_answers_the_lan_discovery_probe() {
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let engine = Engine::start(&temp_dir("probe"), 0, tx).await.unwrap();
+    let port = engine.port();
+    let found = tokio::task::spawn_blocking(move || {
+        discovery::probe(&IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+    })
+    .await
+    .unwrap();
+    assert!(found, "a running engine must answer LAN discovery");
 }
 
 #[tokio::test]
