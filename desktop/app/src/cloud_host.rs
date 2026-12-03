@@ -181,8 +181,13 @@ pub fn cloud_update_prefs(
 }
 
 #[tauri::command]
-pub fn cloud_server_settings(st: State<'_, St>) -> Result<Value, String> {
-    client_for(&st)?.settings().map_err(|e| e.to_string())
+pub async fn cloud_server_settings(app: AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let st = app.state::<St>();
+        client_for(&st)?.settings().map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

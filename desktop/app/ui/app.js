@@ -16,6 +16,10 @@ const audioVolumeTimers = new Map();
 const audioPointerLocks = new Map();
 const audioKeyboardLocks = new Map();
 const audioFocusLocks = new Map();
+let historyFingerprint = "";
+let cloudRefreshPromise = null;
+let cloudRefreshQueued = false;
+let cloudServerRefreshAt = 0;
 
 const PHONE_ICON = '<svg viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 18h2"/></svg>';
 
@@ -689,6 +693,9 @@ function fmtAgo(ms) {
 }
 async function refreshHistory() {
   const items = await invoke("clip_history").catch(() => []);
+  const fingerprint = `${historyAll ? "all" : "short"}\u001f${items.map((h) => `${h.text}\u001f${h.from}\u001f${h.at}`).join("\u001e")}`;
+  if (fingerprint === historyFingerprint) return;
+  historyFingerprint = fingerprint;
   $("historySection").hidden = !items.length;
   const shown = historyAll ? items : items.slice(0, 5);
   $("history").innerHTML =
@@ -822,15 +829,31 @@ $("hotkeySheet").onclick = (e) => {
 let cloud = null;
 let cloudAi = null;
 
-async function refreshCloud() {
-  try {
-    cloud = await invoke("cloud_status");
-    if (cloud?.bound) cloudAi = await invoke("cloud_server_settings");
-  } catch (e) {
-    cloud = null;
-    cloudAi = null;
+function refreshCloud(includeServer = false) {
+  if (cloudRefreshPromise) {
+    cloudRefreshQueued = true;
+    return cloudRefreshPromise;
   }
-  renderCloud();
+  cloudRefreshPromise = (async () => {
+    do {
+      cloudRefreshQueued = false;
+      try {
+        cloud = await invoke("cloud_status");
+        const serverDue = includeServer || !cloudAi || Date.now() - cloudServerRefreshAt > 5 * 60 * 1000;
+        if (cloud?.bound && serverDue) {
+          cloudAi = await invoke("cloud_server_settings");
+          cloudServerRefreshAt = Date.now();
+        }
+      } catch (e) {
+        cloud = null;
+        cloudAi = null;
+      }
+      renderCloud();
+    } while (cloudRefreshQueued);
+  })().finally(() => {
+    cloudRefreshPromise = null;
+  });
+  return cloudRefreshPromise;
 }
 
 function fmtTime(ms) {
@@ -942,7 +965,7 @@ $("cloudAiSave").onclick = async () => {
     await invoke("cloud_update_prefs", { notifications: null, retention: null, mail: null, deepseekKey: $("cloudAiKey").value.trim() });
     $("cloudAiKey").value = "";
     $("cloudAiRow").hidden = true;
-    await refreshCloud();
+    await refreshCloud(true);
     toast("AI Key 已更新");
   } catch (e) {
     toast(String(e), "error");
@@ -1232,9 +1255,9 @@ function tick() {
   if (document.visibilityState !== "visible") return;
   refreshHistory();
 }
-setInterval(tick, 4000);
-setInterval(() => document.visibilityState === "visible" && refreshCloud(), 15000);
-refreshCloud();
+setInterval(tick, 15000);
+setInterval(() => document.visibilityState === "visible" && refreshCloud(), 60000);
+refreshCloud(true);
 listen("cloud", (e) => {
   if (e.payload && e.payload.connected !== undefined) refreshCloud();
 });
@@ -1243,7 +1266,5 @@ statusTimer = setInterval(() => document.visibilityState === "visible" && refres
 window.addEventListener("focus", () => {
   refreshHistory();
   refreshPhoneStatus();
-  refreshAudioStatus();
 });
 refreshHistory();
-refreshAudioStatus();
