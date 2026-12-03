@@ -609,7 +609,7 @@ async fn send_files(app: &AppHandle, peer: Option<String>, paths: Vec<PathBuf>) 
     if targets.is_empty() {
         return Err("没有已配对的设备".into());
     }
-    send_files_to_targets(&engine, &sends, &targets, &paths, None).await
+    send_files_to_targets(app, &engine, &sends, &targets, &paths, None).await
 }
 
 /// Explorer's "Send to → SyncBoard 手机" means phones, not every paired device.
@@ -631,7 +631,7 @@ async fn send_files_to_phones(app: &AppHandle, paths: Vec<PathBuf>) -> Result<(u
         paths.len(),
         targets.iter().filter(|(id, _)| connected.contains(id)).count()
     ));
-    send_files_to_targets(&engine, &sends, &targets, &paths, None).await
+    send_files_to_targets(app, &engine, &sends, &targets, &paths, None).await
 }
 
 fn phone_targets(engine: &Arc<Engine>, connected_only: bool) -> Vec<(String, String)> {
@@ -649,6 +649,7 @@ fn phone_targets(engine: &Arc<Engine>, connected_only: bool) -> Vec<(String, Str
 }
 
 async fn send_files_to_targets(
+    app: &AppHandle,
     engine: &Arc<Engine>,
     sends: &send_queue::SendQueue,
     targets: &[(String, String)],
@@ -656,28 +657,13 @@ async fn send_files_to_targets(
     album: Option<&str>,
 ) -> Result<(usize, usize), String> {
     let connected: HashSet<String> = engine.connected().into_iter().map(|(id, ..)| id).collect();
-    let mut sent = 0;
-    let mut queued = 0;
-    for (target, name) in targets {
-        if !connected.contains(target) {
-            queued += sends.enqueue(&[(target.clone(), name.clone())], paths, album);
-            continue;
-        }
-        for path in paths {
-            let result = if let Some(album) = album {
-                engine.send_gallery_file(target, path, album).await
-            } else {
-                engine.send_file(target, path).await
-            };
-            match result {
-                Ok(_) => sent += 1,
-                Err(e) => {
-                    log(&format!("[send] {target}: {e}; queued for retry"));
-                    queued += sends.enqueue(&[(target.clone(), name.clone())], std::slice::from_ref(path), album);
-                }
-            }
-        }
+    let added = sends.enqueue(targets, paths, album);
+    let online = targets.iter().filter(|(id, _)| connected.contains(id)).count();
+    for (target, _) in targets.iter().filter(|(id, _)| connected.contains(id)) {
+        drain_send_queue(app, Some(target.clone()));
     }
+    let sent = online * paths.len();
+    let queued = if online == 0 { added } else { 0 };
     if sent + queued == 0 {
         return Err("文件没有加入发送队列".into());
     }
@@ -725,7 +711,7 @@ fn drain_send_queue(app: &AppHandle, only_peer: Option<String>) {
 /// Auto-imports screenshots emitted by Windows into the phone's visible gallery.
 /// Existing files are recorded at startup so enabling the feature does not replay
 /// the user's screenshot history.
-fn spawn_screenshot_gallery(engine: Arc<Engine>, sends: Arc<send_queue::SendQueue>) {
+fn spawn_screenshot_gallery(app: AppHandle, engine: Arc<Engine>, sends: Arc<send_queue::SendQueue>) {
     tauri::async_runtime::spawn(async move {
         let started = std::time::SystemTime::now();
         let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -740,11 +726,7 @@ fn spawn_screenshot_gallery(engine: Arc<Engine>, sends: Arc<send_queue::SendQueu
                 pending.clear();
                 continue;
             }
-            let mut targets = phone_targets(&engine, true);
-            let offline = targets.is_empty();
-            if offline {
-                targets = phone_targets(&engine, false);
-            }
+            let targets = phone_targets(&engine, false);
             for path in files {
                 if seen.contains(&path) {
                     continue;
@@ -766,31 +748,15 @@ fn spawn_screenshot_gallery(engine: Arc<Engine>, sends: Arc<send_queue::SendQueu
                 if targets.is_empty() {
                     continue;
                 }
-                if offline {
-                    let queued = sends.enqueue(
-                        &targets,
-                        std::slice::from_ref(&path),
-                        Some("SyncBoard"),
-                    );
-                    if queued > 0 {
-                        log(&format!("[gallery] queued {} for {} offline phone(s)", path.display(), targets.len()));
-                        seen.insert(path.clone());
-                        pending.remove(&path);
-                    }
-                    continue;
-                }
-                let mut delivered = false;
-                for (target, _) in &targets {
-                    match engine.send_gallery_file(target, &path, "SyncBoard").await {
-                        Ok(_) => delivered = true,
-                        Err(e) => log(&format!("[gallery] send {}: {e}", path.display())),
+                let queued = sends.enqueue(&targets, std::slice::from_ref(&path), Some("SyncBoard"));
+                if queued > 0 {
+                    log(&format!("[gallery] queued {} for {} phone(s)", path.display(), targets.len()));
+                    for (target, _) in &targets {
+                        drain_send_queue(&app, Some(target.clone()));
                     }
                 }
-                if delivered {
-                    log(&format!("[gallery] queued {} to {} phone(s)", path.display(), targets.len()));
-                    seen.insert(path.clone());
-                    pending.remove(&path);
-                }
+                seen.insert(path.clone());
+                pending.remove(&path);
             }
             if pending.len() > 200 {
                 pending.clear();
@@ -1373,7 +1339,7 @@ fn main() {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 let engine = Engine::start(&config_dir(), PORT, tx).await?;
                 engine.set_fs_host(Arc::new(pcfs_host::WinFsHost));
-                spawn_screenshot_gallery(engine.clone(), sends.clone());
+                spawn_screenshot_gallery(app.handle().clone(), engine.clone(), sends.clone());
                 let h = handle.clone();
                 let history_handle = handle.clone();
                 let sync = syncboard_core::sync::start(

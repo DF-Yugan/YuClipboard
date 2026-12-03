@@ -44,7 +44,7 @@ async fn serve(dir: Option<PathBuf>) -> Result<()> {
                 println!("auto-accepting pairing code {code}");
                 e2.answer_pair(req, true);
             }
-        });
+        }, || {});
         // stdin: "send <peerId> <path>"
         let e3 = engine.clone();
         let rt = tokio::runtime::Handle::current();

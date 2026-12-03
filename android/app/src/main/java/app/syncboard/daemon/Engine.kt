@@ -963,14 +963,32 @@ class Engine(
         /** [quiet]: put in a folder the PC's file manager chose; the PC shows the progress. */
         class FileIn(
             val file: File,
+            val finalFile: File?,
             val name: String,
             val size: Long,
             val quiet: Boolean = false,
             val album: String? = null,
+            val resumable: Boolean = false,
+            startAt: Long = 0,
         ) : Inbound() {
             val md: MessageDigest = MessageDigest.getInstance("SHA-256")
-            val out = FileOutputStream(file)
-            var done = 0L
+            val out = FileOutputStream(file, startAt > 0)
+            var done = startAt
+
+            init {
+                if (startAt > 0) {
+                    file.inputStream().use { input ->
+                        val buf = ByteArray(CHUNK_SIZE)
+                        var left = startAt
+                        while (left > 0) {
+                            val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (n < 0) break
+                            md.update(buf, 0, n)
+                            left -= n
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1001,9 +1019,42 @@ class Engine(
                 sessions.remove(pc.id, this)
                 // Clients waiting on this PC get an answer instead of hanging.
                 pullSinks.values.filter { it.pc == pc.id }.forEach { it.started.complete(lost()); it.done.complete("与电脑的连接已断开") }
-                inbound.values.forEach { if (it is Inbound.FileIn) { runCatching { it.out.close() }; it.file.delete() } }
+                inbound.values.forEach {
+                    if (it is Inbound.FileIn) {
+                        runCatching { it.out.close() }
+                        if (!it.resumable) it.file.delete()
+                    }
+                }
                 pushStatus()
             }
+        }
+
+        private fun resumableFile(
+            resume: String?,
+            name: String,
+            size: Long,
+            finalFile: File?,
+            quiet: Boolean = false,
+            album: String? = null,
+        ): Inbound.FileIn {
+            val validKey = resume?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+            val parts = File(appContext?.cacheDir ?: downloadDir, "incoming-parts").apply { mkdirs() }
+            val part = File(parts, "${validKey ?: Crypto.randomId()}.part")
+            var have = part.takeIf { it.isFile }?.length() ?: 0L
+            if (have > size) {
+                part.delete()
+                have = 0
+            }
+            return Inbound.FileIn(
+                file = part,
+                finalFile = finalFile,
+                name = name,
+                size = size,
+                quiet = quiet,
+                album = album,
+                resumable = validKey != null,
+                startAt = have,
+            )
         }
 
         private fun handle(m: Message) {
@@ -1048,13 +1099,15 @@ class Engine(
                 "file.offer" -> {
                     val name = sanitize(m.str("name"))
                     val size = m.header.optLong("size")
+                    val resume = m.str("resume")
                     // From the PC's file manager, into a folder the user picked there.
                     if (m.header.has("dir")) {
                         try {
                             val dir = FileOps.checked(m.str("dir"))
                             if (!dir.isDirectory) throw IOException("no such folder")
-                            inbound[id] = Inbound.FileIn(uniqueFile(dir, name), name, size, quiet = true)
-                            send(Message.of("t" to "file.accept", "id" to id))
+                            val incoming = resumableFile(resume, name, size, uniqueFile(dir, name), quiet = true)
+                            inbound[id] = incoming
+                            send(Message.of("t" to "file.accept", "id" to id, "have" to incoming.done))
                         } catch (e: IOException) {
                             send(Message.of("t" to "file.reject", "id" to id))
                         }
@@ -1063,10 +1116,9 @@ class Engine(
                     val album = m.str("album")?.takeIf { it.isNotBlank() }
                     if (album != null) {
                         try {
-                            val incoming = File(appContext?.cacheDir ?: downloadDir, "gallery-incoming").apply { mkdirs() }
-                            val temp = File(incoming, "${Crypto.randomId()}-$name")
-                            inbound[id] = Inbound.FileIn(temp, name, size, album = album)
-                            send(Message.of("t" to "file.accept", "id" to id))
+                            val incoming = resumableFile(resume, name, size, null, album = album)
+                            inbound[id] = incoming
+                            send(Message.of("t" to "file.accept", "id" to id, "have" to incoming.done))
                         } catch (e: IOException) {
                             send(Message.of("t" to "file.reject", "id" to id))
                         }
@@ -1078,10 +1130,10 @@ class Engine(
                     }
                     try {
                         downloadDir.mkdirs()
-                        val f = uniqueFile(downloadDir, name)
-                        inbound[id] = Inbound.FileIn(f, name, size)
-                        send(Message.of("t" to "file.accept", "id" to id))
-                        emitFile("fileProgress", id, name, 0, size, true)
+                        val incoming = resumableFile(resume, name, size, uniqueFile(downloadDir, name))
+                        inbound[id] = incoming
+                        send(Message.of("t" to "file.accept", "id" to id, "have" to incoming.done))
+                        emitFile("fileProgress", id, name, incoming.done, size, true)
                     } catch (e: IOException) {
                         send(Message.of("t" to "file.reject", "id" to id))
                     }
@@ -1136,12 +1188,27 @@ class Engine(
                                     } else {
                                         emitFailed(id, ib.name, "无法写入手机相册")
                                     }
-                                } else if (!ib.quiet) {
-                                    emit(
-                                        JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
-                                            .put("path", ib.file.path).put("incoming", true),
-                                    )
-                                    notify?.invoke("文件已接收", "${ib.name} · 下载/SyncBoard")
+                                } else {
+                                    val target = ib.finalFile
+                                    val moved = target != null && runCatching {
+                                        if (!ib.file.renameTo(target)) {
+                                            ib.file.copyTo(target, overwrite = false)
+                                            ib.file.delete()
+                                        }
+                                        true
+                                    }.getOrDefault(false)
+                                    if (moved) {
+                                        if (!ib.quiet) {
+                                            emit(
+                                                JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
+                                                    .put("path", target!!.path).put("incoming", true),
+                                            )
+                                            notify?.invoke("文件已接收", "${ib.name} · 下载/SyncBoard")
+                                        }
+                                    } else {
+                                        ib.file.delete()
+                                        emitFailed(id, ib.name, "无法保存文件")
+                                    }
                                 }
                             } else {
                                 ib.file.delete()

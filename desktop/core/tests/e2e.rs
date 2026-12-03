@@ -107,10 +107,14 @@ async fn qr_pair_session_clipboard_and_files() {
     let id = engine.send_file("phone1", &src).await.unwrap();
     let offer = r.read().await.unwrap();
     assert_eq!(offer.kind(), "file.offer");
-    w.write(&Message::new(json!({"t":"file.accept","id":id}))).await.unwrap();
+    assert_eq!(offer.str("resume").unwrap().len(), 64);
+    w.write(&Message::new(json!({"t":"file.accept","id":id,"have":6}))).await.unwrap();
     let chunk = r.read().await.unwrap();
-    assert_eq!(chunk.body, b"hello file");
-    assert_eq!(r.read().await.unwrap().kind(), "end");
+    assert_eq!(chunk.body, b"file");
+    let end = r.read().await.unwrap();
+    assert_eq!(end.kind(), "end");
+    let expected = crypto::sha256_hex(b"hello file");
+    assert_eq!(end.str("sha256"), Some(expected.as_str()));
 
     drop(w);
     drop(r);

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot};
@@ -527,13 +527,20 @@ impl Engine {
             bail!("not a file");
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let resume = crypto::sha256_hex(format!("{}\0{}\0{modified}", path.display(), meta.len()).as_bytes());
         let tx = self.session_tx(peer).ok_or_else(|| anyhow!("peer not connected"))?;
         let id = crypto::random_id();
         self.outbound.lock().unwrap().insert(
             id.clone(),
             Outbound { peer: peer.to_string(), path: path.to_path_buf(), name: name.clone(), size: meta.len() },
         );
-        let mut offer = json!({"t":"file.offer","id":id,"name":name,"size":meta.len()});
+        let mut offer = json!({"t":"file.offer","id":id,"name":name,"size":meta.len(),"resume":resume});
         if let Some(d) = dir {
             offer["dir"] = json!(d);
         }
@@ -1102,7 +1109,8 @@ impl Engine {
                     if out.peer == peer {
                         let e = self.clone();
                         let tx = tx.clone();
-                        tokio::spawn(async move { e.stream_file(id, out, tx).await });
+                        let have = m.u64("have").unwrap_or(0);
+                        tokio::spawn(async move { e.stream_file(id, out, tx, have).await });
                     }
                 }
             }
@@ -1137,18 +1145,34 @@ impl Engine {
         self.serving.lock().unwrap().insert(rid.clone());
         if tx.send(Message::new(head)).await.is_ok() {
             let out = Outbound { peer, path: p, name, size: meta.len() };
-            self.clone().stream_file(rid.clone(), out, tx).await;
+            self.clone().stream_file(rid.clone(), out, tx, 0).await;
         }
         self.serving.lock().unwrap().remove(&rid);
     }
 
-    async fn stream_file(self: Arc<Self>, id: String, out: Outbound, tx: mpsc::Sender<Message>) {
+    async fn stream_file(self: Arc<Self>, id: String, out: Outbound, tx: mpsc::Sender<Message>, resume_from: u64) {
         use tokio::io::AsyncReadExt;
         let res: Result<()> = async {
             let mut f = tokio::fs::File::open(&out.path).await?;
             let mut hasher = Sha256::new();
             let mut buf = vec![0u8; CHUNK_SIZE];
-            let (mut done, mut seq) = (0u64, 0u64);
+            let start = if resume_from <= out.size { resume_from } else { 0 };
+            let mut done = 0u64;
+            while done < start {
+                let want = ((start - done) as usize).min(buf.len());
+                let n = f.read(&mut buf[..want]).await?;
+                if n == 0 {
+                    break;
+                }
+                hasher.update(&buf[..n]);
+                done += n as u64;
+            }
+            if done != start {
+                f.seek(std::io::SeekFrom::Start(0)).await?;
+                hasher = Sha256::new();
+                done = 0;
+            }
+            let mut seq = 0u64;
             loop {
                 if self.cancelled.lock().unwrap().remove(&id) {
                     let _ = tx.send(Message::new(json!({"t":"file.cancel","id":id}))).await;
