@@ -1,8 +1,8 @@
 //! Windows notifications (toasts) for things that arrive from the phone. Windows draws
-//! them; SyncBoard keeps nothing in memory for them.
+//! them; YSync keeps nothing in memory for them.
 //!
 //! Windows shows toasts only for an AppUserModelID it knows. A portable exe has none, so
-//! SyncBoard registers one under HKCU\Software\Classes\AppUserModelId (name and icon on
+//! YSync registers one under HKCU\Software\Classes\AppUserModelId (name and icon on
 //! toasts) and puts a Start-menu shortcut carrying it: recent Windows 11 builds accept toasts
 //! for a registry-only ID but never display them.
 
@@ -15,6 +15,11 @@ use winreg::RegKey;
 
 const AUMID: &str = "SyncBoard.Desktop";
 static ICON: &[u8] = include_bytes!("../icons/128x128.png");
+
+/// Register the visible notification identity and migrate its legacy shortcut at startup.
+pub fn prepare() {
+    let _ = register();
+}
 
 fn register() -> bool {
     static DONE: OnceLock<bool> = OnceLock::new();
@@ -33,7 +38,7 @@ fn register() -> bool {
         let key = RegKey::predef(HKEY_CURRENT_USER).create_subkey(format!(r"Software\Classes\AppUserModelId\{AUMID}"));
         match key {
             Ok((k, _)) => {
-                let _ = k.set_value("DisplayName", &"SyncBoard");
+                let _ = k.set_value("DisplayName", &"YSync");
                 if let Some(p) = icon {
                     let _ = k.set_value("IconUri", &p.display().to_string());
                 }
@@ -47,7 +52,7 @@ fn register() -> bool {
     })
 }
 
-/// %APPDATA%\Microsoft\Windows\Start Menu\Programs\SyncBoard.lnk → this exe, with our AUMID.
+/// %APPDATA%\Microsoft\Windows\Start Menu\Programs\YSync.lnk → this exe, with our AUMID.
 fn shortcut() -> windows::core::Result<()> {
     use windows::core::{Interface, HSTRING, PWSTR};
     use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
@@ -58,7 +63,10 @@ fn shortcut() -> windows::core::Result<()> {
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 
     let (Some(appdata), Ok(exe)) = (std::env::var_os("APPDATA"), std::env::current_exe()) else { return Ok(()) };
-    let lnk = std::path::PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\SyncBoard.lnk");
+    let programs = std::path::PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs");
+    let lnk = programs.join("YSync.lnk");
+    // The AUMID stays compatible, but the visible shortcut is renamed.
+    let _ = std::fs::remove_file(programs.join("SyncBoard.lnk"));
     unsafe {
         // May already be initialized on this thread; either way COM is usable.
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -118,7 +126,7 @@ pub fn try_show(title: &str, lines: &[&str]) -> Result<(), String> {
         // ("element not found"); showing works anyway.
         let setting = notifier.Setting().map(|s| s.0).unwrap_or(0);
         if setting != 0 {
-            return Err(windows::core::Error::new(windows::core::HRESULT(-1), "Windows 已关闭 SyncBoard 的通知，请在「设置 → 系统 → 通知」里打开"));
+            return Err(windows::core::Error::new(windows::core::HRESULT(-1), "Windows 已关闭 YSync 的通知，请在「设置 → 系统 → 通知」里打开"));
         }
         notifier.Show(&toast)
     })();

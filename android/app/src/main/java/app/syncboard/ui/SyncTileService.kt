@@ -37,7 +37,7 @@ class SyncTileService : TileService() {
 
     private fun render(settings: JSONObject?) {
         val tile = qsTile ?: return
-        tile.label = "SyncBoard"
+        tile.label = "YSync"
         when {
             settings == null -> { tile.state = Tile.STATE_UNAVAILABLE; tile.subtitle = "服务未运行" }
             settings.optBoolean("paused") -> { tile.state = Tile.STATE_INACTIVE; tile.subtitle = "已暂停" }

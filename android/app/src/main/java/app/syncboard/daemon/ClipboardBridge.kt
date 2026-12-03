@@ -180,7 +180,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         return synchronized(galleryLock) {
             val resolver = ctx.contentResolver
             val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val safeAlbum = album.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { "SyncBoard" }
+            val safeAlbum = album.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.ifEmpty { ALBUM_NAME }
             val relativePath = "Pictures/$safeAlbum/"
             val contentKey = imageContentKey(source)
             val known = contentKey?.let { galleryByContent[it] }
@@ -291,10 +291,10 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         return removed
     }
 
-    /** Persists clipboard PNG bytes as a unique image in the one visible SyncBoard album. */
+    /** Persists clipboard PNG bytes as a unique image in the one visible YSync album. */
     fun importGalleryPng(png: ByteArray, album: String, retainDays: Int): String? {
         val tempDir = File(ctx.cacheDir, "gallery-clipboard").apply { mkdirs() }
-        val temp = File(tempDir, "SyncBoard-${System.currentTimeMillis()}.png")
+        val temp = File(tempDir, "YSync-${System.currentTimeMillis()}.png")
         return try {
             temp.writeBytes(png)
             importGalleryImage(temp, temp.name, album, retainDays)
@@ -309,9 +309,54 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
             ctx.contentResolver.delete(
                 android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                arrayOf("Pictures/YuClipboard/"),
+                arrayOf(EARLIER_ALBUM_PATH),
             )
         }.onFailure { DaemonLog.w("legacy YuClipboard cleanup failed: ${it.message}") }
+    }
+
+    /**
+     * Moves existing MediaStore entries to the branded album without deleting and reimporting
+     * them. Rows that the provider refuses to move stay in the old album and can still be
+     * removed by the explicit "clear computer images" action.
+     */
+    fun migrateGalleryAlbum(from: String, to: String): Int {
+        if (from == to) return 0
+        val resolver = ctx.contentResolver
+        val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val ids = ArrayList<Long>()
+        runCatching {
+            resolver.query(
+                collection,
+                arrayOf(android.provider.BaseColumns._ID),
+                "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                arrayOf(from),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) ids += c.getLong(0)
+            }
+        }.onFailure { DaemonLog.w("gallery migration scan failed: ${it.message}") }
+
+        var moved = 0
+        for (id in ids) {
+            val uri = android.content.ContentUris.withAppendedId(collection, id)
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, to)
+                put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            val changed = runCatching {
+                resolver.update(
+                    uri,
+                    values,
+                    "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                    arrayOf(from),
+                )
+            }.onFailure {
+                DaemonLog.w("gallery migration failed for $uri: ${it.message}")
+            }.getOrDefault(0)
+            if (changed > 0) moved++
+        }
+        if (moved > 0) DaemonLog.i("gallery migrated $moved image(s): $from -> $to")
+        return moved
     }
 
     fun cleanupGallery(relativePath: String, retainDays: Int) {
@@ -326,7 +371,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         }.onFailure { DaemonLog.w("gallery cleanup failed: ${it.message}") }
     }
 
-    /** Deletes every image in one SyncBoard-owned album and returns bytes removed. */
+    /** Deletes every image in one YSync-owned album and returns bytes removed. */
     fun purgeGallery(relativePath: String): Long {
         val resolver = ctx.contentResolver
         val collection = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -358,7 +403,7 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
         val nameSel = "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=?"
         val dirSel = "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH}=?"
         // A normal Images collection URI is what WeChat/QQ accept on HyperOS.
-        val dir = "Pictures/SyncBoard/"
+        val dir = ALBUM_PATH
         val existing = resolver.query(collection, idCol, "$nameSel AND $dirSel", arrayOf(SLOT_NAME, dir), null)
             ?.use { if (it.moveToFirst()) it.getLong(0) else null }
         val pending = android.content.ContentValues().apply {
@@ -559,8 +604,12 @@ class ClipboardBridge(context: Context, private val external: Boolean = false) {
     }
 
     companion object {
-        const val LABEL = "SyncBoard"
-        const val SLOT_NAME = "yuclip-clipboard.jpg"
+        const val LABEL = "YSync"
+        const val ALBUM_NAME = "YSync"
+        const val ALBUM_PATH = "Pictures/YSync/"
+        const val LEGACY_ALBUM_PATH = "Pictures/SyncBoard/"
+        const val EARLIER_ALBUM_PATH = "Pictures/YuClipboard/"
+        const val SLOT_NAME = "ysync-clipboard.jpg"
         const val PROVIDER_AUTHORITY = "app.syncboard.clip"
         private const val ACTION_CLIP_SYNC = "app.syncboard.CLIP_SYNC"
         private const val EXTRA_IS_SENSITIVE = "android.content.extra.IS_SENSITIVE"

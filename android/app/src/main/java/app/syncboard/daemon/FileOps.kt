@@ -51,7 +51,7 @@ object FileOps {
     private fun ensureAllFiles() {
         if (android.os.Build.VERSION.SDK_INT < 30) return
         if (!runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)) {
-            throw OpError("请在手机 SyncBoard 的「设置」里打开「所有文件访问权限」")
+            throw OpError("请在手机 YSync 的「设置」里打开「所有文件访问权限」")
         }
     }
 

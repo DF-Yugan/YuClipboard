@@ -2,6 +2,18 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 
+const PAGES = {
+  home: { title: "Home", crumb: "Home", eyebrow: "Workspace", description: "设备、同步和最近活动，一眼看清。" },
+  devices: { title: "设备", crumb: "设备", eyebrow: "Devices", description: "每台设备的连接状态、发送入口和配对管理。" },
+  notifications: { title: "通知", crumb: "通知", eyebrow: "Messages", description: "短信、验证码和 App 通知，只在需要时出现。" },
+  files: { title: "文件", crumb: "文件", eyebrow: "Transfers", description: "接收、发送、排队和投屏集中在一处。" },
+  clipboard: { title: "剪贴板", crumb: "剪贴板", eyebrow: "Clipboard", description: "文字和图片的同步范围与最近历史。" },
+  cloud: { title: "云端", crumb: "云端", eyebrow: "Relay", description: "离开同一网络后，由密文中继保持通知畅通。" },
+  settings: { title: "设置", crumb: "设置", eyebrow: "System", description: "电脑、音频、启动方式和高级维护。" },
+};
+let currentPage = localStorage.getItem("ysync.page");
+if (!PAGES[currentPage]) currentPage = "home";
+
 let state = null;
 let qrTimer = null;
 let currentReq = null;
@@ -57,8 +69,41 @@ function applyTheme(theme) {
   document.querySelectorAll("[data-theme-opt]").forEach((b) => b.classList.toggle("on", b.dataset.themeOpt === t));
 }
 
+function setPage(name, persist = true) {
+  if (!PAGES[name]) name = "home";
+  currentPage = name;
+  if (persist) localStorage.setItem("ysync.page", name);
+  document.querySelectorAll("[data-page]").forEach((page) => (page.hidden = page.dataset.page !== name));
+  document.querySelectorAll("[data-nav]").forEach((item) => {
+    const active = item.dataset.nav === name;
+    item.classList.toggle("active", active);
+    item.setAttribute("aria-current", active ? "page" : "false");
+  });
+  const meta = PAGES[name];
+  $("pageTitle").textContent = meta.title;
+  $("pageCrumb").textContent = meta.crumb;
+  $("pageEyebrow").textContent = meta.eyebrow;
+  $("pageDescription").textContent = meta.description;
+  $("pageScroll").scrollTop = 0;
+}
+
+function updateShell(s) {
+  const online = s.peers.filter((p) => p.connected);
+  $("sideDeviceName").textContent = s.name || "这台电脑";
+  $("sideStatus").innerHTML = `<span class="dot ${online.length ? "on" : ""}"></span>${online.length ? `${online.length} 台在线` : "等待设备"}`;
+  $("navDeviceBadge").textContent = String(online.length);
+  $("homeOnline").textContent = String(online.length);
+  $("homeTotal").textContent = String(s.peers.length);
+  $("homeQueue").textContent = String(s.transfers.length);
+  $("homeSync").textContent = s.paused ? "暂停" : "开启";
+  $("homeNetwork").textContent = s.ips.length ? "LAN 就绪" : "未联网";
+  $("navFileBadge").hidden = s.transfers.length === 0;
+  $("navFileBadge").textContent = String(s.transfers.length);
+}
+
 function render() {
   const s = state;
+  updateShell(s);
   applyTheme(s.settings.theme);
   $("syncToggle").checked = !s.paused;
   // A pause switch, not a status: nothing to pause until a phone is paired.
@@ -66,7 +111,7 @@ function render() {
   $("syncLabel").textContent = s.paused ? "同步已暂停" : "同步已开启";
 
   const online = s.peers.filter((p) => p.connected);
-  // SyncBoard clients can exchange clipboard and files. TwinFile only browses this PC.
+  // YSync clients can exchange clipboard and files. TwinFile only browses this PC.
   const syncDevices = online.filter((p) => !p.app);
   const phones = syncDevices.filter((p) => p.platform !== "windows");
   const computers = syncDevices.filter((p) => p.platform === "windows");
@@ -77,7 +122,7 @@ function render() {
     $("statusLabel").textContent = online.length === 1 ? `已连接 · ${online[0].addr || ""}` : `已连接 ${online.length} 台设备`;
     $("statusTitle").textContent = online.length === 1 ? online[0].name : online.map((p) => p.name).join("、");
     $("statusSub").textContent = appOnly
-      ? "TwinFile 可以浏览这台电脑的文件。剪贴板同步、发送文件、文件管理和手机控制需要手机上安装 SyncBoard App"
+      ? "TwinFile 可以浏览这台电脑的文件。剪贴板同步、发送文件、文件管理和手机控制需要手机上安装 YSync App"
       : s.paused
         ? "同步已暂停，点右上角恢复"
         : computers.length
@@ -385,6 +430,7 @@ $("minBtn").onclick = () => win.minimize();
 $("closeBtn").onclick = () => win.close();
 $("addBtn").onclick = openPair;
 $("githubBtn").onclick = $("releasesLink").onclick = () => call("open_releases");
+document.querySelectorAll("[data-nav]").forEach((item) => (item.onclick = () => setPage(item.dataset.nav)));
 $("closePair").onclick = closePair;
 // Block bodies: an on* handler that returns false cancels the click (and form submits).
 $("pairSheet").onclick = (e) => {
@@ -395,13 +441,14 @@ $("rejectBtn").onclick = () => answer(false);
 $("sendBtn").onclick = () => call("pick_and_send", { peer: null });
 $("folderBtn2").onclick = () => call("open_downloads");
 $("downloadPick").onclick = () => call("pick_download_dir");
-$("filesBtn").onclick = () => call("open_files");
+$("filesBtn").onclick = () => setPage("files");
+$("openFilesAppBtn").onclick = () => call("open_files");
 $("testNotify").onclick = () => call("test_notification").then(() => toast("已发送，右下角应该能看到")).catch(() => {});
 $("syncToggle").onchange = (e) => call("set_paused", { paused: !e.target.checked, minutes: null });
 $("autostart").onchange = (e) => call("set_autostart", { on: e.target.checked }).catch(refresh);
 $("sendto").onchange = (e) =>
   call("set_sendto", { on: e.target.checked })
-    .then(() => e.target.checked && toast("已添加：在文件上右键 → 发送到 → SyncBoard 手机"))
+    .then(() => e.target.checked && toast("已添加：在文件上右键 → 发送到 → YSync 手机"))
     .catch(refresh);
 $("updateBtn").onclick = async () => {
   const btn = $("updateBtn");
@@ -413,7 +460,7 @@ $("updateBtn").onclick = async () => {
       if (!r.newer) return toast(`已是最新版本（v${r.current}）`);
       available = r.latest;
       render();
-      if (!confirm(`发现新版本 v${r.latest}（当前 v${r.current}）。现在下载并重启 SyncBoard？`)) return;
+      if (!confirm(`发现新版本 v${r.latest}（当前 v${r.current}）。现在下载并重启 YSync？`)) return;
     }
     btn.textContent = "正在下载…";
     $("updateBadge").disabled = true;
@@ -435,7 +482,7 @@ $("updateBtn").onclick = async () => {
 // Shown when the startup check found a newer release: one click to update.
 $("updateBadge").onclick = () => {
   if (!available || $("updateBtn").disabled) return;
-  if (!confirm(`下载并安装 v${available}？完成后 SyncBoard 会自动重启。`)) return;
+  if (!confirm(`下载并安装 v${available}？完成后 YSync 会自动重启。`)) return;
   $("updateBtn").scrollIntoView({ behavior: "smooth", block: "center" });
   $("updateBtn").click();
 };
@@ -472,7 +519,7 @@ $("peers").onclick = async (e) => {
   const send = e.target.closest("[data-send]");
   if (send) return call("pick_and_send", { peer: send.dataset.send });
   const stop = e.target.closest("[data-stop]");
-  if (stop && confirm(`停止「${stop.dataset.name}」上的 SyncBoard 服务？之后需要在手机上或用数据线重新启动。`)) {
+  if (stop && confirm(`停止「${stop.dataset.name}」上的 YSync 服务？之后需要在手机上或用数据线重新启动。`)) {
     return call("stop_phone_service", { id: stop.dataset.stop });
   }
   const al = e.target.closest("[data-alias]");
@@ -555,6 +602,7 @@ document.addEventListener("keydown", (e) => {
 });
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 
+setPage(currentPage, false);
 refresh();
 
 // Look for a newer release quietly at startup; errors (offline) are ignored.
@@ -590,8 +638,8 @@ function renderPhone(p, appOnly = false) {
   if (!p) {
     phoneStatus = null;
     if (appOnly) {
-      // Show what a SyncBoard phone would offer, greyed out.
-      $("phoneStats").innerHTML = `<span>手机上安装并启动 SyncBoard App 后，可以在这里查看电量、找手机、控制播放和锁屏</span>`;
+      // Show what a YSync phone would offer, greyed out.
+      $("phoneStats").innerHTML = `<span>手机上安装并启动 YSync App 后，可以在这里查看电量、找手机、控制播放和锁屏</span>`;
       $("phonePanel").querySelectorAll(".ctl").forEach((b) => (b.disabled = true));
     }
     return;
@@ -697,6 +745,8 @@ async function refreshHistory() {
   if (fingerprint === historyFingerprint) return;
   historyFingerprint = fingerprint;
   $("historySection").hidden = !items.length;
+  $("navClipBadge").hidden = items.length === 0;
+  $("navClipBadge").textContent = String(items.length);
   const shown = historyAll ? items : items.slice(0, 5);
   $("history").innerHTML =
     shown.map((h, i) => `<div class="h-item" data-i="${i}" title="点击复制"><div class="h-text">${esc(h.text)}</div><div class="h-meta">${h.from === "phone" ? "手机" : "电脑"}<br>${fmtAgo(h.at)}</div></div>`).join("") +

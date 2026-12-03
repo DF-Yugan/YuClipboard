@@ -27,7 +27,7 @@ pub fn show(app: &AppHandle) {
         return;
     }
     if let Err(e) = WebviewWindowBuilder::new(app, FILES, WebviewUrl::App("files.html".into()))
-        .title("SyncBoard 文件管理")
+        .title("YSync 文件管理")
         .inner_size(1120.0, 720.0)
         .min_inner_size(620.0, 420.0)
         .decorations(false)

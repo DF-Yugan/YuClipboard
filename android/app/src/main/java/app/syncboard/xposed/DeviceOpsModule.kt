@@ -14,6 +14,7 @@ import android.os.StatFs
 import android.os.SystemClock
 import android.view.KeyEvent
 import org.json.JSONObject
+import app.syncboard.daemon.ClipboardBridge
 import java.io.File
 
 /**
@@ -84,7 +85,7 @@ object DeviceOpsModule {
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: throw IllegalStateException("没有剪贴板")
         // 同步写：只有写在本线程才能立刻回读，确认 HyperOS 没把写入丢掉。
-        val err = runCatching { cm.setPrimaryClip(ClipData.newPlainText("SyncBoard", text)) }
+        val err = runCatching { cm.setPrimaryClip(ClipData.newPlainText("YSync", text)) }
             .exceptionOrNull()
         if (err != null) {
             SystemUiEngine.log("set clip failed: ${err.message}")
@@ -152,7 +153,7 @@ object DeviceOpsModule {
         val values = android.content.ContentValues().apply {
             put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "clip-${System.currentTimeMillis()}.png")
             put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/SyncBoard")
+            put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, ClipboardBridge.ALBUM_PATH)
             put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -168,7 +169,7 @@ object DeviceOpsModule {
         resolver.update(uri, values, null, null)
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: throw IllegalStateException("没有剪贴板")
-        val err = runCatching { cm.setPrimaryClip(ClipData.newUri(resolver, "SyncBoard", uri)) }.exceptionOrNull()
+        val err = runCatching { cm.setPrimaryClip(ClipData.newUri(resolver, "YSync", uri)) }.exceptionOrNull()
         if (err != null) {
             SystemUiEngine.log("set image clip failed: ${err.message}")
             return JSONObject().put("ok", false).put("error", err.message ?: err.javaClass.simpleName)
@@ -190,13 +191,13 @@ object DeviceOpsModule {
         val uri = android.net.Uri.parse(uriText)
         val resolver = ctx.contentResolver
         val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: "image/png"
-        val base = ClipData.newUri(resolver, "SyncBoard", uri)
+        val base = ClipData.newUri(resolver, "YSync", uri)
         val mimes = buildList {
             for (i in 0 until base.description.mimeTypeCount) add(base.description.getMimeType(i))
             add("image/*")
             if (mime.isNotEmpty()) add(mime)
         }.distinct().toTypedArray()
-        val clip = ClipData(ClipDescription("SyncBoard", mimes), base.getItemAt(0))
+        val clip = ClipData(ClipDescription("YSync", mimes), base.getItemAt(0))
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             ?: throw IllegalStateException("没有剪贴板")
         val err = runCatching { cm.setPrimaryClip(clip) }.exceptionOrNull()

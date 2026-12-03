@@ -86,7 +86,7 @@ class AuthorizeClientActivity : ComponentActivity() {
                     if (r.optBoolean("ok")) null else "授权失败"
                 }
             } catch (e: java.net.ConnectException) {
-                "手机服务未运行，请先打开 SyncBoard 启动服务"
+                "手机服务未运行，请先打开 YSync 启动服务"
             } catch (e: Exception) {
                 e.message ?: "授权失败"
             }
@@ -113,12 +113,12 @@ private fun ApprovalDialog(
         containerColor = p.surface,
         shape = RoundedCornerShape(24.dp),
         icon = icon?.let { { Image(it, null, Modifier.size(48.dp).clip(RoundedCornerShape(12.dp))) } },
-        title = { Text("允许「$label」使用 SyncBoard？", color = p.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold) },
+        title = { Text("允许「$label」使用 YSync？", color = p.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Point("浏览电脑上的文件", "通过 SyncBoard 已连接的电脑浏览、复制和管理文件。电脑上需开启「允许已配对设备浏览文件」")
-                Point("访问受保护的文件夹", "以 SyncBoard 手机服务的权限读写 Android/data、obb")
-                Text("可以随时在 SyncBoard 设置 → 已授权的应用 里撤销。", color = p.muted, fontSize = 13.sp)
+                Point("浏览电脑上的文件", "通过 YSync 已连接的电脑浏览、复制和管理文件。电脑上需开启「允许已配对设备浏览文件」")
+                Point("访问受保护的文件夹", "以 YSync 手机服务的权限读写 Android/data、obb")
+                Text("可以随时在 YSync 设置 → 已授权的应用 里撤销。", color = p.muted, fontSize = 13.sp)
             }
         },
         confirmButton = {

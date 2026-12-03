@@ -1,4 +1,4 @@
-# YuClipboard
+# YSync
 
 > Windows ↔ Android 的剪贴板 / 文件 / 通知 / 邮件同步工具。
 > 局域网直连优先，阿里云上海中继兜底；手机端 v1 只支持已 root + LSPosed 的设备。
@@ -12,14 +12,14 @@
 上游原始 README 与许可证存档在 `docs/reference/`。本仓库新增部分同样以 MIT 发布。
 上游协议文档：`docs/protocol-syncboard.md`。
 
-## 与上游的差异（规划中）
+## 与上游的差异
 
-| 能力 | 上游 SyncBoard | YuClipboard |
+| 能力 | 上游 SyncBoard | YSync |
 |---|---|---|
 | 手机端特权 | shell(uid 2000) 守护进程，adb 启动 | **LSPosed 模块注入 `com.android.systemui`**，不依赖 adb |
 | 跨网络 | 仅局域网 | 云中继隧道（只转发密文，不碰文件字节） |
 | 邮件 | 无 | 服务端 IMAP 监听 + LLM 摘要 / 验证码提取 |
-| 品牌与更新 | SyncBoard | YuClipboard（自有更新源、图标、文案） |
+| 品牌与更新 | SyncBoard | YSync（自有更新源、图标、文案） |
 
 ## 五条产品约束
 
@@ -42,7 +42,7 @@
 
 ```bash
 cd desktop
-cargo build --release        # 产物 target/release/syncboard.exe（后续改名）
+cargo build --release        # 产物 target/release/syncboard.exe（内部兼容名）
 ```
 
 Android（需 JDK 17 + Android SDK）：

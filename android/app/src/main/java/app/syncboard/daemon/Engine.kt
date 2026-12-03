@@ -82,6 +82,16 @@ class Engine(
     private val waiters = ConcurrentHashMap<String, Waiter>()
     private val seen = ArrayDeque<String>()
 
+    /** Put a gallery URI on the clipboard without creating a second image in that album. */
+    private fun setGalleryClip(uri: String): Boolean = if (systemSide) {
+        runCatching {
+            val media = android.net.Uri.parse(uri)
+            bridge.setMediaImage(media, bridge.resolver.getType(media) ?: "image/png")
+        }.isSuccess
+    } else {
+        setImageClip?.invoke(uri) ?: false
+    }
+
     private val media = MediaWatcher(bridge.resolver, appContext) { f, uri, mime ->
         val png = ClipboardBridge.toPng(f.readBytes(), MAX_IMAGE) ?: return@MediaWatcher
         // Screenshots already have a valid MediaStore URI. Reuse it instead of creating a
@@ -502,9 +512,11 @@ class Engine(
         }.getOrNull()
     }
 
-    /** Deletes private clipboard cache and the visible SyncBoard gallery. */
+    /** Deletes private clipboard cache and both the current and legacy YSync galleries. */
     fun clearImageCache(): Long =
-        (images?.clearAll() ?: 0L) + bridge.purgeGallery("Pictures/SyncBoard/")
+        (images?.clearAll() ?: 0L) +
+            bridge.purgeGallery(ClipboardBridge.ALBUM_PATH) +
+            bridge.purgeGallery(ClipboardBridge.LEGACY_ALBUM_PATH)
 
     fun updateSettings(o: JSONObject) {        val before = config.settings.hideAccessToast
         val smsBefore = config.settings.syncSmsCodes to config.settings.syncSms
@@ -514,7 +526,8 @@ class Engine(
         if (before != config.settings.hideAccessToast) applyToastSetting()
         applyMediaSettings()
         images?.cleanup()
-        bridge.cleanupGallery("Pictures/SyncBoard/", config.settings.imageRetainDays)
+        bridge.cleanupGallery(ClipboardBridge.ALBUM_PATH, config.settings.imageRetainDays)
+        bridge.cleanupGallery(ClipboardBridge.LEGACY_ALBUM_PATH, config.settings.imageRetainDays)
         if (!systemSide && smsBefore != (config.settings.syncSmsCodes to config.settings.syncSms)) applySmsSetting()
         if (!systemSide && notifBefore != config.settings.syncNotifications) applyNotifSetting()
         pushStatus()
@@ -542,8 +555,8 @@ class Engine(
         } else {
             Log.w(TAG, "could not switch off $failed")
             emit(JSONObject().put("event", "devOptionsOff").put("ok", false))
-            val m = Message.of("t" to "notif", "pkg" to Main.PACKAGE, "app" to "SyncBoard", "title" to "未能自动关闭调试",
-                "text" to "这台手机不允许 SyncBoard 关闭开发者选项/无线调试，请在手机设置里手动关闭。手机服务不受影响。",
+            val m = Message.of("t" to "notif", "pkg" to Main.PACKAGE, "app" to "YSync", "title" to "未能自动关闭调试",
+                "text" to "这台手机不允许 YSync 关闭开发者选项/无线调试，请在手机设置里手动关闭。手机服务不受影响。",
                 "ts" to System.currentTimeMillis())
             broadcast { it.writer.write(m) }
         }
@@ -739,11 +752,11 @@ class Engine(
                 runCatching { images?.put(clip.png, clip.hash) }
                 val uri = bridge.importGalleryPng(
                     clip.png,
-                    "SyncBoard",
+                    ClipboardBridge.ALBUM_NAME,
                     config.settings.imageRetainDays,
                 ) ?: runCatching { bridge.stageImage(clip.png) }.getOrNull()
-                val viaSystemUi = uri != null && (setImageClip?.invoke(uri) ?: false)
-                if (!viaSystemUi) bridge.setImage(clip.png) // memory provider: no gallery copy
+                val viaSystemUi = uri != null && setGalleryClip(uri)
+                if (!viaSystemUi) bridge.setImage(clip.png)
             }
         }
     }
@@ -1179,7 +1192,7 @@ class Engine(
                                     )
                                     ib.file.delete()
                                     if (uri != null) {
-                                        setImageClip?.invoke(uri)
+                                        setGalleryClip(uri)
                                         emit(
                                             JSONObject().put("event", "fileDone").put("id", id).put("name", ib.name)
                                                 .put("path", uri).put("incoming", true),

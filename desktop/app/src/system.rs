@@ -36,6 +36,11 @@ pub fn set_autostart(on: bool) -> std::io::Result<()> {
 
 fn sendto_link() -> Option<PathBuf> {
     std::env::var_os("APPDATA")
+        .map(|a| PathBuf::from(a).join(r"Microsoft\Windows\SendTo\YSync 手机.lnk"))
+}
+
+fn legacy_sendto_link() -> Option<PathBuf> {
+    std::env::var_os("APPDATA")
         .map(|a| PathBuf::from(a).join(r"Microsoft\Windows\SendTo\SyncBoard 手机.lnk"))
 }
 
@@ -43,12 +48,18 @@ pub fn sendto_enabled() -> bool {
     sendto_link().is_some_and(|p| p.exists())
 }
 
-/// Adds or removes an Explorer "Send to" entry that runs `SyncBoard.exe --send <files>`.
+/// Adds or removes an Explorer "Send to" entry that runs `syncboard.exe --send <files>`.
 pub fn set_sendto(on: bool) -> Result<(), String> {
     let link = sendto_link().ok_or("找不到 SendTo 文件夹")?;
     if !on {
         let _ = std::fs::remove_file(&link);
+        if let Some(old) = legacy_sendto_link() {
+            let _ = std::fs::remove_file(old);
+        }
         return Ok(());
+    }
+    if let Some(old) = legacy_sendto_link() {
+        let _ = std::fs::remove_file(old);
     }
     let ps = format!(
         "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.Arguments='--send';$s.IconLocation='{},0';$s.Save()",

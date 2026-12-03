@@ -46,7 +46,7 @@ struct App {
     pause_item: Mutex<Option<CheckMenuItem<Wry>>>,
     /// Cancels the running phone-setup flow (USB watch or wireless pairing).
     setup_cancel: Mutex<Option<Arc<AtomicBool>>>,
-    /// Whether SyncBoard turned the hotspot on (so it turns it off again).
+    /// Whether YSync turned the hotspot on (so it turns it off again).
     hotspot_ours: AtomicBool,
     /// The wireless pairing in progress: its QR service name, and where the phone app
     /// reported the pairing port (see `Event::AdbPairHint`).
@@ -80,9 +80,9 @@ fn show_window(app: &AppHandle) {
     }
     let plain = std::env::var_os("YUCLIP_PLAIN_WINDOW").is_some();
     let mut b = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
-        .title("SyncBoard")
-        .inner_size(420.0, 660.0)
-        .min_inner_size(360.0, 480.0);
+        .title("YSync")
+        .inner_size(1120.0, 760.0)
+        .min_inner_size(860.0, 620.0);
     if !plain {
         b = b.decorations(false).shadow(true);
     }
@@ -410,10 +410,10 @@ async fn install_update(app: AppHandle, version: String) -> Result<(), String> {
     Ok(())
 }
 
-/// 发送测试通知: shows whether Windows lets SyncBoard's notifications through.
+/// 发送测试通知: shows whether Windows lets YSync's notifications through.
 #[tauri::command]
 async fn test_notification() -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(|| notify::try_show("SyncBoard 测试通知", &["手机发来的验证码和通知会这样显示"]))
+    tauri::async_runtime::spawn_blocking(|| notify::try_show("YSync 测试通知", &["手机发来的验证码和通知会这样显示"]))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -564,7 +564,7 @@ fn diagnostics_text() -> Result<String, String> {
     let from = bytes.len().saturating_sub(64 * 1024);
     let tail = String::from_utf8_lossy(&bytes[from..]);
     Ok(format!(
-        "SyncBoard {} · {}\nlog: {}\n\n{}",
+        "YSync {} · {}\nlog: {}\n\n{}",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         path.display(),
@@ -612,7 +612,7 @@ async fn send_files(app: &AppHandle, peer: Option<String>, paths: Vec<PathBuf>) 
     send_files_to_targets(app, &engine, &sends, &targets, &paths, None).await
 }
 
-/// Explorer's "Send to → SyncBoard 手机" means phones, not every paired device.
+/// Explorer's "Send to → YSync 手机" means phones, not every paired device.
 async fn send_files_to_phones(app: &AppHandle, paths: Vec<PathBuf>) -> Result<(usize, usize), String> {
     let st = app.state::<App>();
     let engine = st.engine.clone();
@@ -748,7 +748,7 @@ fn spawn_screenshot_gallery(app: AppHandle, engine: Arc<Engine>, sends: Arc<send
                 if targets.is_empty() {
                     continue;
                 }
-                let queued = sends.enqueue(&targets, std::slice::from_ref(&path), Some("SyncBoard"));
+                let queued = sends.enqueue(&targets, std::slice::from_ref(&path), Some("YSync"));
                 if queued > 0 {
                     log(&format!("[gallery] queued {} for {} phone(s)", path.display(), targets.len()));
                     for (target, _) in &targets {
@@ -882,11 +882,11 @@ fn update_tray(app: &AppHandle) {
     let n = st.engine.connected().len();
     let pending = st.sends.pending_count();
     let tip = if st.sync.paused() {
-        "SyncBoard · 已暂停同步".to_string()
+        "YSync · 已暂停同步".to_string()
     } else if n > 0 {
-        format!("SyncBoard · 已连接 {n} 台设备{}", if pending > 0 { format!(" · {pending} 个文件待发送") } else { String::new() })
+        format!("YSync · 已连接 {n} 台设备{}", if pending > 0 { format!(" · {pending} 个文件待发送") } else { String::new() })
     } else {
-        format!("SyncBoard · 等待手机连接{}", if pending > 0 { format!(" · {pending} 个文件排队") } else { String::new() })
+        format!("YSync · 等待手机连接{}", if pending > 0 { format!(" · {pending} 个文件排队") } else { String::new() })
     };
     if let Some(tray) = app.tray_by_id("main") {
         let _ = tray.set_tooltip(Some(tip));
@@ -1161,7 +1161,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
     TrayIconBuilder::with_id("main")
         .icon(app.default_window_icon().cloned().expect("icon"))
-        .tooltip("SyncBoard")
+        .tooltip("YSync")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| {
@@ -1188,7 +1188,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
                             Ok(t) => ("ok", t),
                             Err(t) => ("error", t),
                         };
-                        app.dialog().message(text).title(if kind == "ok" { "SyncBoard" } else { "启动失败" }).show(|_| {});
+                        app.dialog().message(text).title(if kind == "ok" { "YSync" } else { "启动失败" }).show(|_| {});
                     });
                 }
                 "quit" => app.exit(0),
@@ -1332,6 +1332,7 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            notify::prepare();
             app.manage(osfiles::Staged::default());
             std::thread::spawn(osfiles::clean_old);
             let sends = Arc::new(send_queue::SendQueue::open(config_dir().join("send-queue.json")));
@@ -1394,7 +1395,7 @@ fn main() {
     app.run(|app, event| match event {
         // Keep running in the tray after the last window closes.
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
-        // Closing the panel keeps SyncBoard in the tray instead of quitting.
+        // Closing the panel keeps YSync in the tray instead of quitting.
         RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == MAIN => {
             api.prevent_close();
             if let Some(w) = app.get_webview_window(MAIN) {
@@ -1404,7 +1405,7 @@ fn main() {
             if !HINT_SHOWN.swap(true, Ordering::Relaxed) {
                 std::thread::spawn(|| {
                     let _ = notify::try_show(
-                        "SyncBoard 仍在后台运行",
+                        "YSync 仍在后台运行",
                         &["窗口已收起：右下角托盘 ^ 里可以找到它，左键单击打开面板，右键菜单里退出。"],
                     );
                 });

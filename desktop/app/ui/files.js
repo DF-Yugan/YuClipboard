@@ -1,4 +1,4 @@
-// SyncBoard file manager: this PC on one side, the phone on the other.
+// YSync file manager: this PC on one side, the phone on the other.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
@@ -370,7 +370,7 @@ class Pane {
     let empty = "";
     if (this.isPhone && !peer) {
       const paired = (state?.peers || []).length;
-      empty = `<div>${ICONS.phone}<b>手机未连接</b>${paired ? "打开手机上的 SyncBoard，确认手机服务在运行、和电脑在同一网络。" : "还没有配对的手机。在主窗口点「添加手机」。"}</div>`;
+      empty = `<div>${ICONS.phone}<b>手机未连接</b>${paired ? "打开手机上的 YSync，确认手机服务在运行、和电脑在同一网络。" : "还没有配对的手机。在主窗口点「添加设备」。"}</div>`;
     } else if (this.error) {
       empty = `<div>${KIND_ICON.dir}<b>无法打开</b>${esc(this.error)}<br><button class="btn small" data-retry>重试</button></div>`;
     } else if (!this.loading && !v.length) {
@@ -472,7 +472,7 @@ class Pane {
         { name: "相机", path: `${h}/DCIM/Camera` },
         { name: "截图", path: `${h}/Pictures/Screenshots` },
         { name: "下载", path: `${h}/Download` },
-        { name: "SyncBoard 接收", path: `${h}/Download/SyncBoard` },
+        { name: "YSync 接收", path: `${h}/Download/SyncBoard` },
         { name: "文档", path: `${h}/Documents` },
         { name: "图片", path: `${h}/Pictures` },
         { name: "微信", path: `${h}/Pictures/WeiXin` },

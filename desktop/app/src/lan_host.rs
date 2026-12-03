@@ -119,10 +119,10 @@ pub async fn lan_diagnostics(st: State<'_, App>) -> Result<Value, String> {
         hints.push("没有检测到可用的 IPv4 局域网接口，请先连接 Wi-Fi 或热点。");
     }
     if !self_probe {
-        hints.push("本机 SyncBoard 引擎没有回应探测，请检查端口是否被占用。");
+        hints.push("本机 YSync 引擎没有回应探测，请检查端口是否被占用。");
     }
     if online == 0 {
-        hints.push("当前没有在线设备；请确认对方已启动 SyncBoard，并允许专用网络防火墙访问。");
+        hints.push("当前没有在线设备；请确认对方已启动 YSync，并允许专用网络防火墙访问。");
     }
     if !interfaces.is_empty() {
         hints.push("仍然发现不了时，确认路由器未开启 AP/客户端隔离，或尝试手动扫描本网段。");

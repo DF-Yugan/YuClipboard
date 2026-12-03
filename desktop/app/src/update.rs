@@ -1,4 +1,4 @@
-//! Checking GitHub Releases for a newer SyncBoard and replacing this exe in place.
+//! Checking the release service for a newer YSync and replacing this exe in place.
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -99,7 +99,7 @@ pub fn latest_version() -> Result<String, String> {
 
 /// The phone APK released with this desktop version.
 pub fn apk_name() -> String {
-    format!("SyncBoard-{VERSION}.apk")
+    format!("YSync-{VERSION}.apk")
 }
 
 /// This version's release page. The install QR points here rather than at the APK:

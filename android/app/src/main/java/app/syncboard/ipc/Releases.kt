@@ -27,7 +27,7 @@ object Releases {
 
     fun latestVersion(): String = info().version
 
-    fun apkName(version: String) = "YuClipboard-$version.apk"
+    fun apkName(version: String) = "YSync-$version.apk"
 
     fun apkUrl(version: String) = info(version).url
 

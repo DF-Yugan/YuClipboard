@@ -138,7 +138,7 @@ class DaemonClient(private val context: Context) {
                 if (r.optInt("pcs") > 0) null else "电脑未连接"
             }
         } catch (e: java.net.ConnectException) {
-            "手机服务未运行，请打开 SyncBoard 启动"
+            "手机服务未运行，请打开 YSync 启动"
         } catch (e: Exception) {
             android.util.Log.w("SyncBoard", "openOnPc failed", e)
             "发送失败"
@@ -172,7 +172,7 @@ class DaemonClient(private val context: Context) {
                 }
             } catch (e: java.net.ConnectException) {
                 android.util.Log.w("SyncBoard", "pushImage: daemon not running")
-                "手机服务未运行，请打开 SyncBoard 启动"
+                "手机服务未运行，请打开 YSync 启动"
             } catch (e: Exception) {
                 android.util.Log.w("SyncBoard", "pushImage failed", e)
                 "发送失败：${e.message}"

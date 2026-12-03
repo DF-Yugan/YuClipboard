@@ -33,7 +33,7 @@ class ShareActivity : Activity() {
             sharedText != null -> {
                 // The daemon syncs the clipboard, so putting text there sends it.
                 getSystemService(android.content.ClipboardManager::class.java)
-                    .setPrimaryClip(android.content.ClipData.newPlainText("SyncBoard", sharedText))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("YSync", sharedText))
                 Toast.makeText(this, "已发送到电脑剪贴板", Toast.LENGTH_SHORT).show()
             }
         }

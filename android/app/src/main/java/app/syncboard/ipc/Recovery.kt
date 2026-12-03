@@ -75,14 +75,14 @@ object Recovery {
                 Wake.Sent -> {}
                 Wake.Forgotten -> return Result.Forgotten
                 Wake.Refused -> return Result.Failed("电脑拒绝了启动请求，请在电脑上重新添加手机")
-                Wake.Unreachable -> return Result.Failed("联系不到电脑，请确认电脑上的 SyncBoard 正在运行")
+                Wake.Unreachable -> return Result.Failed("联系不到电脑，请确认电脑上的 YSync 正在运行")
             }
             val deadline = System.currentTimeMillis() + 45_000
             while (System.currentTimeMillis() < deadline) {
                 if (daemonUp()) return Result.Started
                 Thread.sleep(1000)
             }
-            return Result.Failed("电脑没有完成启动，请检查电脑端 SyncBoard")
+            return Result.Failed("电脑没有完成启动，请检查电脑端 YSync")
         } finally {
             // The daemon is detached from adbd, so wireless debugging can go off again.
             // With 配对后关闭开发者选项 on, leave them off even if they were on before.

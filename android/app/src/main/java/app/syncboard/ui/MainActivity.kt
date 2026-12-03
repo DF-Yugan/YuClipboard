@@ -232,7 +232,7 @@ private fun HomeScreen(
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("SyncBoard", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.muted, modifier = Modifier.weight(1f))
+            Text("YSync", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = p.muted, modifier = Modifier.weight(1f))
             TextButton(onSettings) { Text("设置", color = p.ink) }
         }
         Updates.latest?.let { v ->
@@ -318,9 +318,9 @@ private fun HomeScreen(
                     when {
                         paused -> "同步已暂停"
                         online.isNotEmpty() -> "复制的文字和图片会自动出现在电脑上"
-                        repair -> "电脑上已没有这台手机的配对。先「移除」下面的电脑，再在电脑 SyncBoard 点「添加手机」，用这里的「扫码配对」扫码"
-                        list.isNotEmpty() -> "确认电脑上的 SyncBoard 正在运行，且两边网络互通"
-                        else -> "在电脑 SyncBoard 点「添加手机」进入第 2 步，然后点这里的「扫码配对」扫那个二维码"
+                        repair -> "电脑上已没有这台手机的配对。先「移除」下面的电脑，再在电脑 YSync 点「添加手机」，用这里的「扫码配对」扫码"
+                        list.isNotEmpty() -> "确认电脑上的 YSync 正在运行，且两边网络互通"
+                        else -> "在电脑 YSync 点「添加手机」进入第 2 步，然后点这里的「扫码配对」扫那个二维码"
                     },
                     fontSize = 14.sp, color = p.muted, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp),
                 )
@@ -503,11 +503,11 @@ private fun ServiceDown() {
     )
     Text(
         when {
-            oneTap -> "SyncBoard 会临时打开无线调试，请电脑启动后台服务${if (AppPrefs.autoDisableDev(ctx)) "，完成后关闭开发者选项" else ""}。需要电脑上的 SyncBoard 正在运行，并和手机在同一网络。"
-            known -> "手机重启后，后台同步服务会停止。SyncBoard 可以通过「无线调试」请电脑重新启动它，不需要数据线。"
+            oneTap -> "YSync 会临时打开无线调试，请电脑启动后台服务${if (AppPrefs.autoDisableDev(ctx)) "，完成后关闭开发者选项" else ""}。需要电脑上的 YSync 正在运行，并和手机在同一网络。"
+            known -> "手机重启后，后台同步服务会停止。YSync 可以通过「无线调试」请电脑重新启动它，不需要数据线。"
             Recovery.canToggleWifiDebugging(ctx) && !showSetup ->
-                "在电脑 SyncBoard 点「添加手机」进入第 2 步「扫码连接」，再点下面的「去扫码」，在打开的页面点「使用二维码配对设备」扫码。无线调试会自动打开${if (AppPrefs.autoDisableDev(ctx)) "，完成后自动关闭" else ""}。"
-            else -> "SyncBoard 的后台服务需要电脑帮忙启动一次：在电脑上打开 SyncBoard，点「添加手机」进入第 2 步「扫码连接」，再按下面的步骤操作，其余步骤会自动完成。"
+                "在电脑 YSync 点「添加手机」进入第 2 步「扫码连接」，再点下面的「去扫码」，在打开的页面点「使用二维码配对设备」扫码。无线调试会自动打开${if (AppPrefs.autoDisableDev(ctx)) "，完成后自动关闭" else ""}。"
+            else -> "YSync 的后台服务需要电脑帮忙启动一次：在电脑上打开 YSync，点「添加手机」进入第 2 步「扫码连接」，再按下面的步骤操作，其余步骤会自动完成。"
         },
         fontSize = 14.sp, color = p.muted, lineHeight = 21.sp, modifier = Modifier.padding(top = 6.dp),
     )
@@ -550,8 +550,8 @@ private fun QuickRepair(onMore: () -> Unit) {
         Group {
             StepRow(
                 "允许后台运行",
-                if (DevOptions.isVivo()) "扫码时 SyncBoard 要在后台告诉电脑配对端口：在「后台耗电管理」里选「允许后台耗电」"
-                else "扫码时 SyncBoard 要在后台告诉电脑配对端口",
+                if (DevOptions.isVivo()) "扫码时 YSync 要在后台告诉电脑配对端口：在「后台耗电管理」里选「允许后台耗电」"
+                else "扫码时 YSync 要在后台告诉电脑配对端口",
                 false, action = "去设置",
             ) { DevOptions.openBackgroundSetting(ctx) }
         }
@@ -639,14 +639,14 @@ private fun PhoneSetupSteps() {
         Divider()
         StepRow(
             "3. 允许后台运行",
-            if (DevOptions.isVivo()) "扫码时 SyncBoard 要在后台告诉电脑配对端口：在「后台耗电管理」里选「允许后台耗电」"
-            else "扫码时 SyncBoard 要在后台告诉电脑配对端口",
+            if (DevOptions.isVivo()) "扫码时 YSync 要在后台告诉电脑配对端口：在「后台耗电管理」里选「允许后台耗电」"
+            else "扫码时 YSync 要在后台告诉电脑配对端口",
             bg, action = "去设置",
         ) { go { DevOptions.openBackgroundSetting(ctx) } }
         Divider()
         ActionRow(
             "4. 扫描电脑上的二维码",
-            "电脑 SyncBoard 点「添加手机」→ 第 2 步「扫码连接」，然后在这里点「使用二维码配对设备」扫码",
+            "电脑 YSync 点「添加手机」→ 第 2 步「扫码连接」，然后在这里点「使用二维码配对设备」扫码",
             if (dev && wifi) p.ink else p.muted,
         ) { go { DevOptions.openWirelessDebuggingPage(ctx) } }
         }
@@ -704,7 +704,7 @@ private fun ScanScreen(onBack: () -> Unit, onResult: (String) -> Unit) {
             TextButton(onBack) { Text("‹ 返回", color = androidx.compose.ui.graphics.Color.White, fontSize = 16.sp) }
         }
         Text(
-            if (granted) "扫描电脑 SyncBoard「添加手机」第 2 步的二维码" else "需要相机权限才能扫码",
+            if (granted) "扫描电脑 YSync「添加手机」第 2 步的二维码" else "需要相机权限才能扫码",
             color = androidx.compose.ui.graphics.Color.White, fontSize = 14.sp,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 48.dp, start = 24.dp, end = 24.dp),
         )
@@ -796,8 +796,8 @@ private fun SettingsScreen(
                 val cache = (conn as? DaemonClient.Conn.Running)?.status?.optJSONObject("imageCache")
                 ActionRow(
                     "电脑图片相册保留",
-                    if (days <= 0) "Pictures/SyncBoard 永久保留"
-                    else "Pictures/SyncBoard 中的图片 $days 天后自动删除",
+                    if (days <= 0) "Pictures/YSync 永久保留"
+                    else "Pictures/YSync 中的图片 $days 天后自动删除",
                 ) {
                     setInt("imageRetainDays", when (days) { 1 -> 3; 3 -> 7; 7 -> 30; 30 -> 0; else -> 1 })
                 }
@@ -810,7 +810,7 @@ private fun SettingsScreen(
                     },
                 ) { editCache = true }
                 Divider()
-                ActionRow("立即清理电脑图片", "删除 Pictures/SyncBoard 和本地缓存；不影响当前剪贴板与下载文件") { client.cmd("clearImages") }
+                ActionRow("立即清理电脑图片", "删除 YSync 相册和本地缓存；不影响当前剪贴板与下载文件") { client.cmd("clearImages") }
                 Divider()
                 ToggleRow("截屏后自动复制", s.optBoolean("copyScreenshots"),
                     "新截图会放进手机和电脑剪贴板，可直接粘贴") { set("copyScreenshots", it) }
@@ -1022,7 +1022,7 @@ private fun SettingsScreen(
             Divider()
             ToggleRow(
                 "启动后关闭开发者选项", autoDisableDev,
-                "系统不建议一直开着。需要启动服务时，SyncBoard 会临时打开再关闭（需要先用电脑完成一次设置）",
+                "系统不建议一直开着。需要启动服务时，YSync 会临时打开再关闭（需要先用电脑完成一次设置）",
                 enabled = Recovery.canToggleWifiDebugging(ctx),
             ) {
                 autoDisableDev = it
@@ -1068,7 +1068,7 @@ private fun SettingsScreen(
                     val label = remember(pkg) {
                         runCatching { ctx.packageManager.getApplicationInfo(pkg, 0).loadLabel(ctx.packageManager).toString() }.getOrDefault(pkg)
                     }
-                    ActionRow(label, "可以通过 SyncBoard 浏览已连接电脑的文件，并访问 Android/data。点按撤销", p.danger) {
+                    ActionRow(label, "可以通过 YSync 浏览已连接电脑的文件，并访问 Android/data。点按撤销", p.danger) {
                         client.send(JSONObject().put("cmd", "revokeClient").put("pkg", pkg))
                     }
                 }
@@ -1246,7 +1246,7 @@ private fun UpdateRow(client: DaemonClient, running: Boolean) {
             when (ev.optString("stage")) {
                 "downloading" -> showProgress(ev.optString("version"), ev.optLong("done"), ev.optLong("total"))
                 "installing" -> { progress = null; status = "正在安装…（如手机弹出确认，请点「允许」）" }
-                "done" -> { progress = null; status = "已更新，正在重启 SyncBoard" }
+                "done" -> { progress = null; status = "已更新，正在重启 YSync" }
                 "failed" -> { busy = false; progress = null; status = ev.optString("reason") }
             }
         }
@@ -1254,7 +1254,7 @@ private fun UpdateRow(client: DaemonClient, running: Boolean) {
 
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("SyncBoard $current", fontSize = 15.sp)
+            Text("YSync $current", fontSize = 15.sp)
             Text(status ?: latest?.let { "有新版本 v$it" } ?: "从 GitHub 发布页检查新版本", fontSize = 12.sp, color = p.muted, lineHeight = 16.sp)
             progress?.let { f ->
                 val mod = Modifier.fillMaxWidth().padding(top = 6.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
@@ -1291,7 +1291,7 @@ private fun UpdateRow(client: DaemonClient, running: Boolean) {
             title = { Text("更新到 v$v？") },
             text = {
                 Text(
-                    if (running) "将由手机服务下载并安装，完成后 SyncBoard 会自动重启。" else "手机服务未运行，将下载安装包并打开系统安装界面。",
+                    if (running) "将由手机服务下载并安装，完成后 YSync 会自动重启。" else "手机服务未运行，将下载安装包并打开系统安装界面。",
                     color = p.muted,
                 )
             },

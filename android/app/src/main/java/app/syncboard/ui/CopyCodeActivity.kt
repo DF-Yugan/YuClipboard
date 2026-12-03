@@ -21,7 +21,7 @@ class CopyCodeActivity : Activity() {
         if (code.isNotEmpty()) {
             runCatching {
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                val label = intent.getStringExtra("label") ?: "SyncBoard"
+                val label = intent.getStringExtra("label") ?: "YSync"
                 cm.setPrimaryClip(ClipData.newPlainText(label, code))
                 val back = cm.primaryClip?.takeIf { it.itemCount > 0 }
                     ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()

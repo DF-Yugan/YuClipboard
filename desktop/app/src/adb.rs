@@ -139,7 +139,7 @@ fn dumpsys_field(adb: &Path, serial: &str, field: &str) -> Option<String> {
 fn require_app(adb: &Path, serial: &str) -> Result<(), String> {
     match dumpsys_field(adb, serial, "versionName") {
         Some(_) => Ok(()),
-        None => Err("手机上还没有安装 SyncBoard。请回到第 1 步扫码安装，再重试。".into()),
+        None => Err("手机上还没有安装 YSync。请回到第 1 步扫码安装，再重试。".into()),
     }
 }
 

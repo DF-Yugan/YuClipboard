@@ -3,13 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SyncBoard</title>
+  <title>YSync</title>
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="shell.css" />
 </head>
 <body>
   <div class="titlebar" data-tauri-drag-region>
-    <img src="logo.png" alt="" class="tb-logo" data-tauri-drag-region />
-    <span class="tb-title" data-tauri-drag-region>SyncBoard</span>
+    <div class="title-crumb" data-tauri-drag-region>
+      <img src="logo.png" alt="" class="tb-logo" data-tauri-drag-region />
+      <span class="tb-title" data-tauri-drag-region>YSync</span>
+      <span class="tb-sep" data-tauri-drag-region>/</span>
+      <span class="tb-page" id="pageCrumb" data-tauri-drag-region>Home</span>
+    </div>
     <span class="tb-spacer" data-tauri-drag-region></span>
     <button class="tb-update" id="updateBadge" title="点击下载并安装新版本" hidden></button>
     <button class="tb-btn" id="githubBtn" aria-label="GitHub 发布页" title="GitHub 发布页（下载新版本、手机安装包）"><svg viewBox="0 0 16 16" class="gh"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></button>
@@ -17,26 +22,63 @@
     <button class="tb-btn close" id="closeBtn" aria-label="关闭到托盘" title="关闭到托盘（轻量模式）"><svg viewBox="0 0 12 12"><path d="M2.5 2.5l7 7m0-7l-7 7"/></svg></button>
   </div>
 
-  <main>
-    <section class="status-block">
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="side-brand">
+        <img src="logo.png" alt="" class="side-logo" />
+        <span class="side-brand-text"><b>YSync</b><small>quiet sync</small></span>
+      </div>
+      <button class="btn primary block" id="sendBtn" title="发送文件">
+        <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3"/></svg>
+        发送文件
+      </button>
+      <nav class="side-nav" aria-label="主导航">
+        <span class="nav-label">工作区</span>
+        <button class="nav-item" data-nav="home" title="Home"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></svg><span>Home</span></button>
+        <button class="nav-item" data-nav="devices" title="设备"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="10" rx="2"/><path d="M7 19h8M9 15v4"/><rect x="16" y="10" width="5" height="9" rx="1.4"/></svg><span>设备</span><em class="nav-badge" id="navDeviceBadge">0</em></button>
+        <span class="nav-label">数据</span>
+        <button class="nav-item" data-nav="notifications" title="通知"><svg viewBox="0 0 24 24"><path d="M7 17h10l-1.4-2V10a3.6 3.6 0 10-7.2 0v5zM10 20h4"/></svg><span>通知</span></button>
+        <button class="nav-item" data-nav="files" title="文件"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><span>文件</span><em class="nav-badge" id="navFileBadge" hidden>0</em></button>
+        <button class="nav-item" data-nav="clipboard" title="剪贴板"><svg viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="15" rx="2"/><path d="M9 5V3h6v2M9 10h6M9 14h6"/></svg><span>剪贴板</span><em class="nav-badge" id="navClipBadge" hidden>0</em></button>
+        <span class="nav-label">系统</span>
+        <button class="nav-item" data-nav="cloud" title="云端"><svg viewBox="0 0 24 24"><path d="M7 18h10a4 4 0 00.4-8A6 6 0 005.8 9.4 4.4 4.4 0 007 18z"/></svg><span>云端</span></button>
+        <button class="nav-item" data-nav="settings" title="设置"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"/></svg><span>设置</span></button>
+      </nav>
+      <div class="side-account">
+        <span class="account-mark"><img src="logo.png" alt="" /></span>
+        <span class="account-copy"><b id="sideDeviceName">这台电脑</b><small id="sideStatus"><span class="dot"></span> 等待设备</small></span>
+      </div>
+    </aside>
+
+    <section class="workspace">
+      <header class="workspace-head">
+        <div>
+          <p class="eyebrow" id="pageEyebrow">Workspace</p>
+          <h1 id="pageTitle">Home</h1>
+          <p id="pageDescription">设备、同步和最近活动，一眼看清。</p>
+        </div>
+        <div class="workspace-actions">
+          <label class="pill-switch" id="syncPill" title="点击暂停或恢复剪贴板同步" hidden>
+            <input type="checkbox" id="syncToggle" checked />
+            <span id="syncLabel">同步已开启</span>
+          </label>
+          <button class="btn" id="addBtn"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>添加设备</button>
+        </div>
+      </header>
+
+      <main class="page-scroll" id="pageScroll">
+        <section class="page" data-page="home">
+          <div class="status-block">
       <div class="status-line">
         <span class="dot" id="statusDot"></span>
         <span class="status-label" id="statusLabel">未连接</span>
-        <label class="pill-switch" id="syncPill" title="点击暂停或恢复剪贴板同步" hidden>
-          <input type="checkbox" id="syncToggle" checked />
-          <span id="syncLabel">同步已开启</span>
-        </label>
       </div>
-      <h1 id="statusTitle">等待手机连接</h1>
-      <p class="lead" id="statusSub">在手机上打开 SyncBoard 扫码配对</p>
+      <h2 class="status-title" id="statusTitle">等待手机连接</h2>
+      <p class="lead" id="statusSub">在手机上打开 YSync 扫码配对</p>
       <div class="actions">
-        <button class="btn ink" id="sendBtn">
-          <svg viewBox="0 0 24 24"><path d="M12 16V4m0 0l-4.5 4.5M12 4l4.5 4.5M5 15v3a2 2 0 002 2h10a2 2 0 002-2v-3"/></svg>
-          发送文件
-        </button>
-        <button class="btn" id="filesBtn" title="在电脑和手机之间浏览、传输、整理文件">
+        <button class="btn primary" id="filesBtn" title="打开文件页面">
           <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg>
-          文件管理
+          文件
         </button>
       </div>
       <div class="phone-panel" id="phonePanel" hidden>
@@ -53,67 +95,80 @@
           <button class="ctl" data-ctl="mirror" title="投屏（需要 scrcpy）"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
         </div>
       </div>
-    </section>
+          </div>
+          <div class="metric-grid">
+            <article class="metric-card accent"><span>在线设备</span><strong id="homeOnline">0</strong><small><span id="homeTotal">0</span> 台已配对</small></article>
+            <article class="metric-card"><span>传输活动</span><strong id="homeQueue">0</strong><small>当前任务与排队</small></article>
+            <article class="metric-card"><span>同步状态</span><strong id="homeSync">开启</strong><small>文字、图片与文件</small></article>
+            <article class="metric-card"><span>本机网络</span><strong id="homeNetwork">LAN</strong><small>局域网优先</small></article>
+          </div>
+        </section>
 
-    <section>
-      <div class="section-head">
-        <h2>设备</h2>
-        <button class="link" id="addBtn">添加设备</button>
-      </div>
-      <div id="peers" class="group"></div>
-    </section>
+        <section class="page" data-page="devices" hidden>
+          <div class="section-head"><div><h2>已配对设备</h2><p>选择设备发送文件，或查看连接状态。</p></div></div>
+          <div id="peers" class="group"></div>
+          <div class="note-card"><b>连接方式</b><span>优先局域网直连；跨网络通知由云端中继。断线后会自动重连，文件发送会进入持久队列。</span></div>
+        </section>
 
-    <section id="transfersSection" hidden>
-      <div class="section-head"><h2>传输</h2><button class="link" id="transfersClear">清除</button></div>
-      <div id="transfers" class="group"></div>
-    </section>
+        <section class="page" data-page="files" hidden>
+          <section id="transfersSection" hidden>
+            <div class="section-head"><div><h2>传输</h2><p>最近与正在进行的文件任务。</p></div><button class="link" id="transfersClear">清除</button></div>
+            <div id="transfers" class="group"></div>
+          </section>
+          <section>
+            <div class="section-head"><div><h2>文件接收</h2><p>手机收到的文件会保存到这里。</p></div><button class="btn small" id="openFilesAppBtn">打开文件管理器</button></div>
+            <div class="group">
+              <label class="row"><span>自动接收文件</span><span class="switch"><input type="checkbox" data-setting="auto_accept_files" /><i></i></span></label>
+              <div class="row"><span>接收位置<small id="downloadDir"></small></span><span class="row-btns"><button class="btn small" id="downloadPick">更改</button><button class="btn small" id="folderBtn2">打开</button></span></div>
+            </div>
+          </section>
+          <section>
+            <div class="section-head"><div><h2>投屏</h2><p>通过 scrcpy 在电脑上查看和操作手机。</p></div></div>
+            <div class="group">
+              <div class="row"><span>画质<small id="scrcpyHint">清晰模式 1600px/60fps/8 Mbps；流畅模式 3200px/120fps/30 Mbps</small></span>
+                <span class="segmented" id="mirrorPicker"><button data-mirror-opt="smooth">流畅</button><button data-mirror-opt="best">极清</button></span>
+              </div>
+              <label class="row"><span>连接后自动投屏<small>手机一连上就在电脑上打开投屏窗口</small></span><span class="switch"><input type="checkbox" data-setting="mirror_auto" /><i></i></span></label>
+              <div class="row"><span>scrcpy 路径<small id="scrcpyPath"></small></span><button class="btn small" id="scrcpyPick">更改</button></div>
+            </div>
+          </section>
+        </section>
 
-    <section id="historySection" hidden>
-      <div class="section-head"><h2>剪贴板历史</h2><button class="link" id="historyClear">清空</button></div>
-      <div id="history" class="group"></div>
-      <p class="fine">只保存在内存里，退出 SyncBoard 即清空。点一条可再次复制到电脑和手机。</p>
-    </section>
-
-    <section>
-      <div class="section-head"><h2>同步</h2></div>
-      <div class="group">
+        <section class="page" data-page="clipboard" hidden>
+          <section id="historySection" hidden>
+            <div class="section-head"><div><h2>剪贴板历史</h2><p>点按任意一条即可重新复制到电脑和手机。</p></div><button class="link" id="historyClear">清空</button></div>
+            <div id="history" class="group"></div>
+            <p class="fine">只保存在内存里，退出 YSync 即清空。</p>
+          </section>
+          <section>
+            <div class="section-head"><div><h2>同步内容</h2><p>控制电脑与其他设备之间自动同步的内容。</p></div></div>
+            <div class="group">
         <label class="row"><span>文本</span><span class="switch"><input type="checkbox" data-setting="sync_text" /><i></i></span></label>
         <label class="row"><span>图片</span><span class="switch"><input type="checkbox" data-setting="sync_images" /><i></i></span></label>
         <label class="row"><span>电脑剪贴板发送到其他设备<small>关掉后，其他设备复制的内容仍会进入这台电脑，但这台电脑复制的内容不再发出去</small></span><span class="switch"><input type="checkbox" data-setting="send_to_phone" /><i></i></span></label>
-        <label class="row"><span>电脑截图同步到手机相册<small>新截图自动保存到手机 Pictures/SyncBoard；微信和 QQ 可直接从相册选择。删除时间在手机 App 的图片保留里设置</small></span><span class="switch"><input type="checkbox" data-setting="screenshot_gallery" /><i></i></span></label>
+        <label class="row"><span>电脑截图同步到手机相册<small>新截图自动保存到手机 Pictures/YSync；微信和 QQ 可直接从相册选择。删除时间在手机 App 的图片保留里设置</small></span><span class="switch"><input type="checkbox" data-setting="screenshot_gallery" /><i></i></span></label>
         <label class="row"><span>手机图片适配剪贴板历史<small>超过约 200 万像素的图片（如整屏截图）缩小后再放进剪贴板，Win+V 里才能看到；会损失一些清晰度</small></span><span class="switch"><input type="checkbox" data-setting="fit_clipboard_history" /><i></i></span></label>
-        <label class="row"><span>自动接收文件</span><span class="switch"><input type="checkbox" data-setting="auto_accept_files" /><i></i></span></label>
-        <div class="row"><span>接收位置<small id="downloadDir"></small></span><span class="row-btns"><button class="btn small" id="downloadPick">更改</button><button class="btn small" id="folderBtn2">打开</button></span></div>
-      </div>
-    </section>
+            </div>
+          </section>
+        </section>
 
-    <section>
-      <div class="section-head"><h2>投屏</h2></div>
-      <div class="group">
-        <div class="row"><span>画质<small id="scrcpyHint">清晰模式 1600px/60fps/8 Mbps；流畅模式 3200px/120fps/30 Mbps</small></span>
-          <span class="segmented" id="mirrorPicker">
-            <button data-mirror-opt="smooth">流畅</button><button data-mirror-opt="best">极清</button>
-          </span>
-        </div>
-        <label class="row"><span>连接后自动投屏<small>手机一连上就在电脑上打开投屏窗口</small></span><span class="switch"><input type="checkbox" data-setting="mirror_auto" /><i></i></span></label>
-        <div class="row"><span>scrcpy 路径<small id="scrcpyPath"></small></span><button class="btn small" id="scrcpyPick">更改</button></div>
-      </div>
-    </section>
-
-    <section>
-      <div class="section-head"><h2>短信与通知</h2></div>
-      <div class="group">
+        <section class="page" data-page="notifications" hidden>
+          <section>
+            <div class="section-head"><div><h2>手机通知</h2><p>短信、验证码和 App 通知可以无感显示在 Windows。</p></div></div>
+            <div class="group">
         <label class="row"><span>验证码自动复制<small>手机收到验证码短信时，验证码直接进电脑剪贴板</small></span><span class="switch"><input type="checkbox" data-setting="copy_sms_codes" /><i></i></span></label>
         <label class="row"><span>用 Windows 通知显示<small>手机发来的验证码、短信和 App 通知；发送哪些在手机 App 设置里选</small></span><span class="switch"><input type="checkbox" data-setting="phone_notifications" /><i></i></span></label>
         <label class="row notif-sub"><span>电脑上开着微信、QQ 时跳过<small>它们电脑版自己会提醒，避免弹两次（也适用于 TIM、企业微信、钉钉、飞书、Telegram）</small></span><span class="switch"><input type="checkbox" data-setting="skip_running_apps" /><i></i></span></label>
         <div class="row notif-sub"><span>按 App 设置<small>关掉不想在电脑上看到的 App</small></span><button class="btn small" id="appsBtn">选择</button></div>
         <div class="row notif-sub"><span>发送测试通知<small>看不到时，检查 Windows「设置 → 系统 → 通知」和「勿扰」</small></span><button class="btn small" id="testNotify">测试</button></div>
-      </div>
-    </section>
+            </div>
+          </section>
+        </section>
 
-    <section>
-      <div class="section-head"><h2>云端</h2><span class="pill-switch" id="cloudPill" hidden><input type="checkbox" disabled id="cloudDot" />云端已连接</span></div>
-      <div class="group">
+        <section class="page" data-page="cloud" hidden>
+          <section>
+            <div class="section-head"><div><h2>云端中继</h2><p>离开局域网后，用密文通知和摘要保持连接。</p></div><span class="pill-switch" id="cloudPill" hidden><input type="checkbox" disabled id="cloudDot" />云端已连接</span></div>
+            <div class="group">
         <label class="row"><span>启用云端中继<small>不在同一个 Wi-Fi 时，手机通知经服务器转给这台电脑（只传文字，图片和文件请用局域网）</small></span><span class="switch"><input type="checkbox" id="cloudEnabled" /><i></i></span></label>
         <div class="row"><span>这台电脑<small id="cloudDeviceHint">尚未绑定 · 在 status.df-yugan.online 查看 6 位绑定码</small></span><button class="btn small" id="cloudBindBtn">绑定</button></div>
         <div class="row"><span>最近同步<small id="cloudLastSync">尚未收到云端消息</small></span></div>
@@ -130,13 +185,15 @@
         <div class="row"><span>云端历史<small id="cloudServerInfo">—</small></span><span><button class="btn small" id="cloudHistoryBtn">查看</button><button class="btn small" id="cloudHistoryClear" hidden>清空</button></span>
       </div>
       <div class="group"><div class="row"><span>诊断<small>复制最近日志，不需要上传到公网</small></span><button class="btn small" id="diagBtn">复制诊断日志</button></div></div>
-      <div class="group" id="cloudHistoryGroup" hidden></div></div>
-      </div>
-    </section>
+            </div>
+            <div class="group" id="cloudHistoryGroup" hidden></div>
+          </section>
+        </section>
 
+        <section class="page" data-page="settings" hidden>
     <section>
       <div class="section-head">
-        <h2>音频设备</h2>
+        <div><h2>音频设备</h2><p>读取和切换 Windows 默认输出与输入。</p></div>
         <button class="link" id="audioRefreshBtn">刷新</button>
       </div>
       <div class="group" id="audioPanel">
@@ -154,7 +211,7 @@
     </section>
 
     <section>
-      <div class="section-head"><h2>电脑</h2></div>
+      <div class="section-head"><div><h2>电脑</h2><p>外观、启动方式和系统集成。</p></div></div>
       <div class="group">
         <div class="row"><span>外观</span>
           <span class="segmented" id="themePicker">
@@ -173,7 +230,7 @@
     <details class="advanced">
       <summary>高级</summary>
       <div class="group">
-        <p class="hint">手机重启后服务会停止。若手机开着无线调试，SyncBoard 会自动重新启动它；否则可以插上数据线，或在这里手动启动。</p>
+        <p class="hint">手机重启后服务会停止。若手机开着无线调试，YSync 会自动重新启动它；否则可以插上数据线，或在这里手动启动。</p>
         <label class="row"><span>手机离线时，插上数据线自动启动服务<small id="adbPath"></small></span><span class="switch"><input type="checkbox" data-setting="auto_adb" /><i></i></span></label>
         <div class="row"><span>立即启动</span><button class="btn small" id="adbBtn">启动</button></div>
       </div>
@@ -184,8 +241,11 @@
         <div class="row"><span>保存并测试连接<small id="mailTestResult"></small></span><button class="btn small" id="mailTestBtn">测试</button></div>
       </div>
     </details>
-    <footer>关闭窗口后，SyncBoard 会以轻量模式留在托盘里继续同步。</footer>
-  </main>
+          <footer>关闭窗口后，YSync 会以轻量模式留在托盘里继续同步。</footer>
+        </section>
+      </main>
+    </section>
+  </div>
 
   <div class="sheet-backdrop" id="pairSheet" hidden>
     <div class="sheet wide">
@@ -213,7 +273,7 @@
       <div class="tab" data-pane="wifi" hidden>
         <div class="qr" id="wifiQr"></div>
         <ol class="steps">
-          <li>打开手机上的 SyncBoard，按它的提示扫描上方二维码：
+          <li>打开手机上的 YSync，按它的提示扫描上方二维码：
             <br>· 第一次使用或手机重启后：App 会带你打开无线调试，再用「使用二维码配对设备」扫码
             <br>· 手机服务已在运行：直接点 App 里的「扫码配对」</li>
           <li>其余步骤自动完成（手机和电脑连同一个 Wi-Fi）</li>
@@ -231,7 +291,7 @@
       <div class="tab" data-pane="app" hidden>
         <div class="qr" id="appQr"></div>
         <ol class="steps">
-          <li>打开手机上的 <b>SyncBoard</b> →「添加电脑」→「扫码配对」</li>
+          <li>打开手机上的 <b>YSync</b> →「添加电脑」→「扫码配对」</li>
           <li>扫描上方二维码（不需要无线调试，也不需要 adb）</li>
           <li>电脑弹配对请求时确认即可</li>
         </ol>
@@ -244,7 +304,7 @@
 
       <div class="tab" data-pane="lan" hidden>
         <ol class="steps">
-          <li>让两台 Windows 电脑连接同一个局域网，并都打开 SyncBoard</li>
+          <li>让两台 Windows 电脑连接同一个局域网，并都打开 YSync</li>
           <li>下方会列出附近电脑；在任意一台点「配对」</li>
           <li>对方电脑弹出相同的 6 位码后，在对方电脑点「接受」</li>
         </ol>
@@ -274,7 +334,7 @@
       <div class="tab" data-pane="usb" hidden>
         <div class="usb-art"><svg viewBox="0 0 64 40"><rect x="4" y="6" width="22" height="30" rx="4"/><path d="M26 21h12m0 0v-4h8v8h-8v-4m8 0h10"/></svg></div>
         <ol class="steps">
-          <li>打开手机上的 SyncBoard，按提示打开开发者选项和 <b>USB 调试</b></li>
+          <li>打开手机上的 YSync，按提示打开开发者选项和 <b>USB 调试</b></li>
           <li>用数据线连接电脑，在手机弹窗中点「允许」</li>
           <li>其余步骤自动完成</li>
         </ol>

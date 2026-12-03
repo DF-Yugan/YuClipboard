@@ -30,8 +30,8 @@ import java.util.Locale
 object SystemUiEngine {
     private const val TAG = "YuClipSysUI"
     private const val APP = "app.syncboard"
-    private const val CLOUD_CHANNEL = "yuclipboard-cloud"
-    private const val FILES_CHANNEL = "syncboard-files"
+    private const val CLOUD_CHANNEL = "ysync-cloud"
+    private const val FILES_CHANNEL = "ysync-files"
 
     @Volatile var appContext: Context? = null
         private set
@@ -47,6 +47,7 @@ object SystemUiEngine {
         started = true
         logFile = pickLogFile(context)
         log("engine start, pid=${android.os.Process.myPid()}, uid=${android.os.Process.myUid()}")
+        removeLegacyNotificationChannels(context)
         registerCaptureReceiver(context)
         Thread({
             try {
@@ -63,9 +64,12 @@ object SystemUiEngine {
         Cloud.configureOutbox(File(context.filesDir, "notif-outbox"))
         val config = Config.load(File(context.filesDir, "engine.json"))
         val bridge = ClipboardBridge(context)
+        runCatching {
+            bridge.migrateGalleryAlbum(ClipboardBridge.LEGACY_ALBUM_PATH, ClipboardBridge.ALBUM_PATH)
+        }
         bridge.removeLegacyClipboardAlbum()
-        runCatching { bridge.dedupeGallery("Pictures/SyncBoard/") }
-        runCatching { bridge.cleanupGallery("Pictures/SyncBoard/", config.settings.imageRetainDays) }
+        runCatching { bridge.dedupeGallery(ClipboardBridge.ALBUM_PATH) }
+        runCatching { bridge.cleanupGallery(ClipboardBridge.ALBUM_PATH, config.settings.imageRetainDays) }
         val privateDownloadDir = File(
             context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
             "SyncBoard",
@@ -140,7 +144,7 @@ object SystemUiEngine {
             nm.createNotificationChannel(
                 NotificationChannel(
                     channel,
-                    if (file) "SyncBoard 文件" else "SyncBoard 云端",
+                    if (file) "YSync 文件" else "YSync 云端",
                     NotificationManager.IMPORTANCE_HIGH,
                 ),
             )
@@ -156,6 +160,18 @@ object SystemUiEngine {
                 .build()
             nm.notify(title.hashCode(), n)
         }.onFailure { log("phone notification failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
+    private fun removeLegacyNotificationChannels(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java)
+            val legacy = setOf("yuclipboard-cloud", "syncboard-files")
+            nm.activeNotifications
+                .filter { it.notification.channelId in legacy }
+                .forEach { nm.cancel(it.tag, it.id) }
+            nm.deleteNotificationChannel("yuclipboard-cloud")
+            nm.deleteNotificationChannel("syncboard-files")
+        }.onFailure { log("legacy notification channel cleanup failed: ${it.message}") }
     }
 
     /**

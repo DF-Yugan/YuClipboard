@@ -90,18 +90,18 @@ object DevOptions {
         )
         if (android.os.Build.MANUFACTURER.equals("vivo", ignoreCase = true)) {
             guide(ctx, "解锁开发者选项", "滑到底点「版本信息」，连续点击「软件版本号」7 次",
-                "在「关于手机」滑到底，点「版本信息」，再连续点击「软件版本号」7 次。看到「已进入开发者模式」后返回 SyncBoard，再点「去打开」。")
+                "在「关于手机」滑到底，点「版本信息」，再连续点击「软件版本号」7 次。看到「已进入开发者模式」后返回 YSync，再点「去打开」。")
         } else {
-            guide(ctx, "解锁开发者选项", "连续点击「版本号」7 次，然后返回 SyncBoard",
-                "连续点击「版本号」7 次，看到「您已处于开发者模式」后返回 SyncBoard。找不到的话，版本号可能在「关于手机」的「版本信息」或「软件信息」里。")
+            guide(ctx, "解锁开发者选项", "连续点击「版本号」7 次，然后返回 YSync",
+                "连续点击「版本号」7 次，看到「您已处于开发者模式」后返回 YSync。找不到的话，版本号可能在「关于手机」的「版本信息」或「软件信息」里。")
         }
     }
 
     /** Developer options, for its top on/off switch (vivo shows the page but leaves it off). */
     fun openDeveloperOptionsSwitch(ctx: Context) {
         ctx.tryStart(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        guide(ctx, "打开开发者选项", "打开最上面的「开发者选项」开关，然后返回 SyncBoard",
-            "打开页面最上面的「开发者选项」开关，然后返回 SyncBoard 继续下一步。")
+        guide(ctx, "打开开发者选项", "打开最上面的「开发者选项」开关，然后返回 YSync",
+            "打开页面最上面的「开发者选项」开关，然后返回 YSync 继续下一步。")
     }
 
     /**
@@ -121,7 +121,7 @@ object DevOptions {
     /** Developer options, scrolled to the wireless debugging switch. */
     fun openWirelessDebuggingSwitch(ctx: Context) {
         ctx.tryStart(highlight(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, "toggle_adb_wireless"))
-        guide(ctx, "打开无线调试", "打开「无线调试」，然后返回 SyncBoard", "在「调试」分组里打开「无线调试」，在弹窗中点「允许」，然后返回 SyncBoard。")
+        guide(ctx, "打开无线调试", "打开「无线调试」，然后返回 YSync", "在「调试」分组里打开「无线调试」，在弹窗中点「允许」，然后返回 YSync。")
     }
 
     /** Developer options, scrolled to the USB debugging switch. */
@@ -148,8 +148,8 @@ object DevOptions {
                 .setPackage("com.iqoo.powersaving").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             if (ctx.tryStart(vivoPage)) {
                 app.syncboard.ipc.AppPrefs.setVivoBackgroundConfirmed(ctx)
-                guide(ctx, "允许后台运行", "找到 SyncBoard，选「允许后台耗电」",
-                    "在列表里找到 SyncBoard，选「允许后台耗电」，然后返回 SyncBoard。扫码配对时它要在后台告诉电脑配对端口。")
+                guide(ctx, "允许后台运行", "找到 YSync，选「允许后台耗电」",
+                    "在列表里找到 YSync，选「允许后台耗电」，然后返回 YSync。扫码配对时它要在后台告诉电脑配对端口。")
                 return
             }
         }
@@ -208,7 +208,7 @@ object DevOptions {
         app.syncboard.ipc.PairHelper.start(ctx)
         if (ctx.tryStart(tile)) {
             guide(ctx, "扫码连接电脑", "点「使用二维码配对设备」，扫电脑「扫码连接」页的码",
-                "在电脑 SyncBoard 点「添加手机」，进入第 2 步「扫码连接」，然后在这里点「使用二维码配对设备」扫描那个二维码。")
+                "在电脑 YSync 点「添加手机」，进入第 2 步「扫码连接」，然后在这里点「使用二维码配对设备」扫描那个二维码。")
         } else {
             openWirelessDebuggingSwitch(ctx)
         }

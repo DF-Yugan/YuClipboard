@@ -136,7 +136,7 @@ class LsposedSyncService : Service() {
         nm.createNotificationChannel(NotificationChannel(CH, "同步服务", NotificationManager.IMPORTANCE_MIN))
         val n = Notification.Builder(this, CH)
             .setSmallIcon(app.syncboard.R.drawable.ic_tile)
-            .setContentTitle("YuClipboard 同步服务")
+            .setContentTitle("YSync 同步服务")
             .setContentText("LSPosed 剪贴板桥接已启用")
             .setOngoing(true)
             .build()
