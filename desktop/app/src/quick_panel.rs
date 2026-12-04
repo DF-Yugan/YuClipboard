@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -6,6 +7,7 @@ pub const QUICK: &str = "quick";
 static RETURN_HWND: AtomicIsize = AtomicIsize::new(0);
 static RETURN_FOCUS_HWND: AtomicIsize = AtomicIsize::new(0);
 static WINDOW_GENERATION: AtomicU64 = AtomicU64::new(1);
+static PASTE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn show(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(QUICK) {
@@ -61,24 +63,27 @@ fn schedule_release(app: &AppHandle) {
 }
 
 pub fn dismiss_to_previous(app: &AppHandle) {
-    hide(app);
-    focus_previous();
-}
-
-pub fn paste_into_previous(app: &AppHandle) {
     let app = app.clone();
     hide(&app);
     std::thread::spawn(move || {
-        for _ in 0..40 {
-            let visible = app
-                .get_webview_window(QUICK)
-                .and_then(|window| window.is_visible().ok())
-                .unwrap_or(false);
-            if !visible {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(15));
+        wait_hidden(&app);
+        focus_previous();
+    });
+}
+
+pub fn paste_into_previous_after(
+    app: &AppHandle,
+    action: impl FnOnce() -> bool + Send + 'static,
+) {
+    let app = app.clone();
+    hide(&app);
+    std::thread::spawn(move || {
+        let _guard = PASTE_LOCK.lock().unwrap();
+        if !action() {
+            eprintln!("[quick] clipboard action failed; target was not pasted");
+            return;
         }
+        wait_hidden(&app);
         let app = app.clone();
         if let Err(error) = app.run_on_main_thread(move || focus_previous_and_paste()) {
             eprintln!("[quick] cannot queue paste on UI thread: {error}");
@@ -86,12 +91,29 @@ pub fn paste_into_previous(app: &AppHandle) {
     });
 }
 
+fn wait_hidden(app: &AppHandle) {
+    for _ in 0..40 {
+        let visible = app
+            .get_webview_window(QUICK)
+            .and_then(|window| window.is_visible().ok())
+            .unwrap_or(false);
+        if !visible {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
 #[cfg(windows)]
 fn remember_foreground(_app: &AppHandle) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
+        GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+        GUITHREADINFO,
     };
-    let hwnd = unsafe { GetForegroundWindow() };
+    let tracked = crate::window_tracker::last_active().filter(|hwnd| unsafe {
+        IsWindow(Some(*hwnd)).as_bool() && IsWindowVisible(*hwnd).as_bool()
+    });
+    let hwnd = tracked.unwrap_or_else(|| unsafe { GetForegroundWindow() });
     if !hwnd.0.is_null() {
         RETURN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
         let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };

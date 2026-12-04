@@ -22,14 +22,14 @@ fn ensure_started() {
     }
     std::thread::spawn(|| {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GetMessageW, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL,
+            DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, WH_KEYBOARD_LL,
         };
         let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), None, 0) };
         match hook {
-            Ok(_) => eprintln!("[win-v] optional takeover hook installed"),
+            Ok(_) => crate::log("[win-v] optional takeover hook installed"),
             Err(error) => {
                 STARTED.store(false, Ordering::Relaxed);
-                eprintln!("[win-v] hook failed: {error}");
+                crate::log(&format!("[win-v] hook failed: {error}"));
                 return;
             }
         }
@@ -37,6 +37,7 @@ fn ensure_started() {
         unsafe {
             while GetMessageW(&mut message, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
             }
         }
     });
@@ -65,7 +66,9 @@ unsafe extern "system" fn keyboard_proc(
         if vk == VK_V.0 && win_down && matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
             if !COMBO_ACTIVE.swap(true, Ordering::Relaxed) {
                 if let Some(app) = APP.get() {
-                    crate::quick_panel::show(app);
+                    let app = app.clone();
+                    let main_app = app.clone();
+                    let _ = app.run_on_main_thread(move || crate::quick_panel::show(&main_app));
                 }
             }
             return windows::Win32::Foundation::LRESULT(1);

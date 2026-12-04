@@ -7,6 +7,8 @@ let snippetItems = [];
 let visibleItems = [];
 let selected = 0;
 let composing = false;
+let editingSnippet = null;
+let activating = false;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -66,11 +68,20 @@ function render() {
       const item = visibleItems[Number(button.dataset.index)];
       if (item) activate(item, !event.shiftKey, event);
     };
+    button.ondblclick = (event) => {
+      const item = visibleItems[Number(button.dataset.index)];
+      if (item?.source === "snippet") {
+        event.preventDefault();
+        openSnippetEditor(item);
+      }
+    };
   });
   list.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
 }
 
 async function activate(item, paste, event) {
+  if (activating) return;
+  activating = true;
   try {
     if (item.source === "snippet") {
       await invoke("quick_snippet_activate", {
@@ -83,6 +94,7 @@ async function activate(item, paste, event) {
     }
     if (!paste && event) event.preventDefault();
   } catch (error) {
+    activating = false;
     $("quickStatus").textContent = String(error);
   }
 }
@@ -93,9 +105,10 @@ async function refresh() {
     invoke("clip_history").catch(() => []),
   ]);
   filterItems();
+  $("quickAiTools").hidden = !visibleItems.some((item) => item.kind === "text" || item.kind === "snippet");
 }
 
-async function summarizeSelected() {
+async function runQuickAi(action) {
   const item = visibleItems[selected];
   if (!item) return;
   const text = item.kind === "snippet" ? window.YSyncSnippets.render(item.text) : item.text;
@@ -104,13 +117,13 @@ async function summarizeSelected() {
     return;
   }
   $("quickAi").hidden = false;
-  $("quickAiText").textContent = "正在生成摘要…";
+  $("quickAiText").textContent = "正在请求 AI…";
   try {
     const result = await invoke("ai_run", {
-      action: "summary",
+      action,
       input: text,
-      instruction: null,
-      language: null,
+      instruction: $("quickAiPrompt").value.trim() || null,
+      language: action === "translate" ? "中文" : null,
     });
     $("quickAiText").textContent = result.text;
   } catch (error) {
@@ -118,8 +131,83 @@ async function summarizeSelected() {
   }
 }
 
+function openSnippetEditor(item = null) {
+  editingSnippet = item;
+  $("quickEditorTitle").textContent = item ? "编辑固定短语" : "新建固定短语";
+  $("quickEditorName").value = item?.title || "";
+  $("quickEditorText").value = item?.text || "";
+  $("quickEditorPinned").checked = item ? !!item.pinned : true;
+  $("quickEditorDelete").hidden = !item;
+  $("quickEditor").hidden = false;
+  setTimeout(() => (item ? $("quickEditorText") : $("quickEditorName")).focus(), 30);
+}
+
+async function saveSnippet(event) {
+  event.preventDefault();
+  try {
+    await invoke("snippet_save", {
+      id: editingSnippet?.id || null,
+      title: $("quickEditorName").value,
+      text: $("quickEditorText").value,
+      pinned: $("quickEditorPinned").checked,
+    });
+    $("quickEditor").hidden = true;
+    await refresh();
+    $("quickStatus").textContent = "固定短语已保存";
+  } catch (error) {
+    $("quickEditorName").placeholder = String(error);
+  }
+}
+
+async function loadQuickSettings() {
+  try {
+    const state = await invoke("get_state");
+    const ai = await invoke("ai_status");
+    $("quickWinV").checked = !!state.settings.win_v_takeover;
+    $("quickAiProvider").value = ai.provider || "deepseek";
+    $("quickAiBase").value = ai.baseUrl || "";
+    $("quickAiModel").value = ai.model || "";
+    $("quickAiKey").value = "";
+    $("quickSettings").hidden = false;
+  } catch (error) {
+    $("quickStatus").textContent = String(error);
+  }
+}
+
+async function saveQuickSettings(event) {
+  event.preventDefault();
+  try {
+    await invoke("set_settings", { patch: { win_v_takeover: $("quickWinV").checked } });
+    await invoke("ai_save", {
+      provider: $("quickAiProvider").value,
+      baseUrl: $("quickAiBase").value,
+      model: $("quickAiModel").value,
+      apiKey: $("quickAiKey").value.trim() || null,
+    });
+    $("quickSettings").hidden = true;
+    $("quickStatus").textContent = "设置已保存";
+  } catch (error) {
+    $("quickStatus").textContent = String(error);
+  }
+}
+
 $("quickClose").onclick = () => invoke("quick_hide");
 $("quickAiClose").onclick = () => ($("quickAi").hidden = true);
+$("quickAdd").onclick = () => openSnippetEditor();
+$("quickSettingsBtn").onclick = loadQuickSettings;
+$("quickEditorForm").onsubmit = saveSnippet;
+$("quickEditorCancel").onclick = () => ($("quickEditor").hidden = true);
+$("quickEditorDelete").onclick = async () => {
+  if (!editingSnippet) return;
+  await invoke("snippet_delete", { id: editingSnippet.id }).catch((error) => ($("quickStatus").textContent = String(error)));
+  $("quickEditor").hidden = true;
+  await refresh();
+};
+$("quickSettingsForm").onsubmit = saveQuickSettings;
+$("quickSettingsCancel").onclick = () => ($("quickSettings").hidden = true);
+document.querySelectorAll("[data-quick-ai]").forEach((button) => {
+  button.onclick = () => runQuickAi(button.dataset.quickAi);
+});
 $("quickSearch").addEventListener("compositionstart", () => (composing = true));
 $("quickSearch").addEventListener("compositionend", () => {
   composing = false;
@@ -135,7 +223,7 @@ window.addEventListener("keydown", (event) => {
   }
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
     event.preventDefault();
-    summarizeSelected();
+    runQuickAi("summary");
     return;
   }
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {

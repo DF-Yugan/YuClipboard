@@ -14,6 +14,8 @@
     <b>YSync</b>
     <span>Quick</span>
     <i></i>
+    <button id="quickAdd" title="固定短语">＋</button>
+    <button id="quickSettingsBtn" title="设置">⚙</button>
     <button id="quickClose" title="关闭">×</button>
   </div>
   <div class="quick-search-wrap">
@@ -22,6 +24,13 @@
     <kbd>Esc</kbd>
   </div>
   <div class="quick-status" id="quickStatus">等待剪贴板历史…</div>
+  <div class="quick-ai-tools" id="quickAiTools" hidden>
+    <input id="quickAiPrompt" placeholder="提问或改写要求" autocomplete="off" />
+    <button data-quick-ai="summary">总结</button>
+    <button data-quick-ai="translate">翻译</button>
+    <button data-quick-ai="rewrite">改写</button>
+    <button data-quick-ai="ask">提问</button>
+  </div>
   <div class="quick-ai" id="quickAi" hidden>
     <div class="quick-ai-head"><b>AI 摘要</b><span>已复制</span><button id="quickAiClose">×</button></div>
     <p id="quickAiText"></p>
@@ -34,6 +43,41 @@
     <span><kbd>Ctrl+1…9</kbd> 快速粘贴</span>
     <span><kbd>Ctrl+Enter</kbd> AI 总结</span>
   </footer>
+
+  <div class="quick-modal" id="quickEditor" hidden>
+    <form class="quick-dialog" id="quickEditorForm">
+      <h3 id="quickEditorTitle">新建固定短语</h3>
+      <input id="quickEditorName" placeholder="名称，例如工作邮箱" maxlength="80" />
+      <textarea id="quickEditorText" placeholder="固定内容，可使用 {{date}} 日期变量" maxlength="20000"></textarea>
+      <label class="quick-check"><input type="checkbox" id="quickEditorPinned" /> 置顶到历史之前</label>
+      <div class="quick-dialog-actions">
+        <button type="button" id="quickEditorDelete" hidden>删除</button>
+        <i></i>
+        <button type="button" id="quickEditorCancel">取消</button>
+        <button type="submit">保存</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="quick-modal" id="quickSettings" hidden>
+    <form class="quick-dialog" id="quickSettingsForm">
+      <h3>YSync 设置</h3>
+      <label class="quick-check"><input type="checkbox" id="quickWinV" /> 接管 Windows+V</label>
+      <small>关闭后立即恢复系统原生 Win+V</small>
+      <select id="quickAiProvider">
+        <option value="deepseek">DeepSeek</option>
+        <option value="openai">OpenAI 兼容</option>
+        <option value="ollama">Ollama</option>
+      </select>
+      <input id="quickAiBase" placeholder="Base URL，可留空" />
+      <input id="quickAiModel" placeholder="模型名" />
+      <input id="quickAiKey" type="password" placeholder="API Key，留空保持当前 Key" />
+      <div class="quick-dialog-actions">
+        <button type="button" id="quickSettingsCancel">取消</button>
+        <button type="submit">保存</button>
+      </div>
+    </form>
+  </div>
   <script src="snippets.js"></script>
   <script src="quick.js"></script>
 </body>

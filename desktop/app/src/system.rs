@@ -13,7 +13,6 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
-
 pub fn autostart_enabled() -> bool {
     RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(RUN_KEY, KEY_READ)
@@ -121,34 +120,3 @@ pub fn process_names() -> std::collections::HashSet<String> {
     names
 }
 
-/// Terminates direct child processes of this process with the given image name.
-pub fn kill_child_processes(image: &str) {
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{GetCurrentProcessId, OpenProcess, TerminateProcess, PROCESS_TERMINATE};
-    unsafe {
-        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if snap == INVALID_HANDLE_VALUE {
-            return;
-        }
-        let me = GetCurrentProcessId();
-        let mut e: PROCESSENTRY32W = std::mem::zeroed();
-        e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-        let mut ok = Process32FirstW(snap, &mut e) != 0;
-        while ok {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            let name = String::from_utf16_lossy(&e.szExeFile[..len]);
-            if e.th32ParentProcessID == me && name.eq_ignore_ascii_case(image) {
-                let h = OpenProcess(PROCESS_TERMINATE, 0, e.th32ProcessID);
-                if !h.is_null() {
-                    TerminateProcess(h, 0);
-                    CloseHandle(h);
-                }
-            }
-            ok = Process32NextW(snap, &mut e) != 0;
-        }
-        CloseHandle(snap);
-    }
-}

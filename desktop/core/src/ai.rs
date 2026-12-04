@@ -56,6 +56,7 @@ pub fn complete(request: &AiRequest) -> Result<AiResult> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(std::time::Duration::from_secs(8))
         .timeout(std::time::Duration::from_secs(90))
+        .try_proxy_from_env(!endpoint.contains("://127.0.0.1") && !endpoint.contains("://localhost"))
         .build();
     let mut call = agent
         .post(&endpoint)

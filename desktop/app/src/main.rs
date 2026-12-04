@@ -15,6 +15,7 @@ mod send_queue;
 mod system;
 mod update;
 mod win_v_hook;
+mod window_tracker;
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -34,7 +35,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const MAIN: &str = "main";
 /// Once per run: tell the user where the window went after the first close.
-static HINT_SHOWN: AtomicBool = AtomicBool::new(false);/// The 添加手机 QR stays valid this long. The UI only replaces it well before that, because
+static HINT_SHOWN: AtomicBool = AtomicBool::new(false);
+/// The 添加手机 QR stays valid this long. The UI only replaces it well before that, because
 /// replacing it abandons a scan in progress (the phone keeps waiting on the old code).
 const WIFI_QR_TTL: Duration = Duration::from_secs(30 * 60);
 
@@ -78,8 +80,8 @@ impl App {
 
 // ---------- window (light mode) ----------
 
-/// Creates the window on demand. Closing it destroys the webview, leaving only the Rust
-/// core and the tray icon in memory ("light mode").
+/// Creates the management window on demand. Closing it only hides it, avoiding
+/// repeated WebView2 process teardown while Alt+C can be pressed again.
 fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window(MAIN) {
         let _ = w.unminimize();
@@ -99,8 +101,7 @@ fn show_window(app: &AppHandle) {
     {
         b = b.data_directory(config_dir().join("webview2"));
     }
-    if let Err(e) = b.center().build()
-    {
+    if let Err(e) = b.center().build() {
         eprintln!("[app] cannot create window: {e}");
     }
 }
@@ -120,15 +121,14 @@ fn toggle_window(app: &AppHandle) {
             let _ = w.hide();
         }
         HOTKEY_SHOWN.store(false, Relaxed);
-        log("[hotkey] hidden");
+        log("[hotkey] management hidden");
     } else {
         show_window(app);
         HOTKEY_SHOWN.store(true, Relaxed);
-        log("[hotkey] shown");
+        log("[hotkey] management shown");
     }
 }
 
-/// Whether the panel is up because of the global shortcut (the next press hides it).
 static HOTKEY_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// "Alt+C" / "Ctrl+Shift+KeyK" → a shortcut the global-hotkey crate understands.
@@ -531,12 +531,16 @@ fn snippet_activate(st: St, id: String, text: String) -> Result<(), String> {
 
 #[tauri::command]
 fn quick_activate(app: AppHandle, st: St, id: u64, paste: bool) -> Result<(), String> {
-    if !st.sync.recopy_id(id) {
+    if !st.sync.history().iter().any(|item| item.id == id) {
         return Err("这条历史已经过期".into());
     }
     if paste {
-        quick_panel::paste_into_previous(&app);
+        let sync = st.sync.clone();
+        quick_panel::paste_into_previous_after(&app, move || sync.recopy_id(id));
     } else {
+        if !st.sync.recopy_id(id) {
+            return Err("这条历史已经过期".into());
+        }
         quick_panel::dismiss_to_previous(&app);
     }
     Ok(())
@@ -553,10 +557,14 @@ fn quick_snippet_activate(
     if st.snippets.get(&id).is_none() {
         return Err("这个常用片段已经不存在".into());
     }
-    st.sync.recopy(text);
     if paste {
-        quick_panel::paste_into_previous(&app);
+        let sync = st.sync.clone();
+        quick_panel::paste_into_previous_after(&app, move || {
+            sync.recopy(text);
+            true
+        });
     } else {
+        st.sync.recopy(text);
         quick_panel::dismiss_to_previous(&app);
     }
     Ok(())
@@ -1341,8 +1349,8 @@ fn handle_args(app: &AppHandle, args: &[String], first_launch: bool) {
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let h = app.handle();
-    let quick = MenuItem::with_id(h, "quick", "剪贴板快捷面板", true, None::<&str>)?;
-    let open = MenuItem::with_id(h, "open", "打开完整窗口", true, None::<&str>)?;
+    let quick = MenuItem::with_id(h, "quick", "剪贴板 Win+V 面板", true, None::<&str>)?;
+    let open = MenuItem::with_id(h, "open", "管理中心", true, None::<&str>)?;
     let paused = CheckMenuItem::with_id(h, "pause", "暂停同步", true, false, None::<&str>)?;
     let p5 = MenuItem::with_id(h, "pause5", "暂停 5 分钟", true, None::<&str>)?;
     let p30 = MenuItem::with_id(h, "pause30", "暂停 30 分钟", true, None::<&str>)?;
@@ -1547,6 +1555,7 @@ fn main() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            window_tracker::start();
             notify::prepare();
             app.manage(osfiles::Staged::default());
             std::thread::spawn(osfiles::clean_old);
@@ -1560,6 +1569,15 @@ fn main() {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 let engine = Engine::start(&config_dir(), PORT, tx).await?;
                 engine.set_fs_host(Arc::new(pcfs_host::WinFsHost));
+                let _ = engine.with_store(|store| {
+                    if !store.config.settings.compact_shell_migrated {
+                        store.config.settings.win_v_takeover = true;
+                        store.config.settings.compact_shell_migrated = true;
+                        store.save()
+                    } else {
+                        Ok(())
+                    }
+                });
                 spawn_screenshot_gallery(app.handle().clone(), engine.clone(), sends.clone());
                 let h = handle.clone();
                 let history_handle = handle.clone();
@@ -1635,7 +1653,7 @@ fn main() {
                 std::thread::spawn(|| {
                     let _ = notify::try_show(
                         "YSync 仍在后台运行",
-                        &["窗口已收起：右下角托盘 ^ 里可以找到它，左键单击打开面板，右键菜单里退出。"],
+                        &["窗口已收起：右下角托盘 ^ 里可以找到它，左键单击打开管理中心，右键菜单可打开 Win+V 面板。"],
                     );
                 });
             }
@@ -1649,14 +1667,11 @@ fn main() {
         }
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == MAIN || label == files::FILES || label == quick_panel::QUICK => {
             let app = app.clone();
+            let destroyed = label.clone();
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(2));
-                // Light mode: WebView2 keeps its browser process alive after the last
-                // webview closes; end it (it is recreated with the next window).
-                if app.webview_windows().is_empty() {
-                    system::kill_child_processes("msedgewebview2.exe");
-                }
                 system::trim_working_set();
+                log(&format!("[window] destroyed {destroyed}, remaining={}", app.webview_windows().len()));
             });
         }
         _ => {}
