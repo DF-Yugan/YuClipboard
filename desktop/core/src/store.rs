@@ -66,12 +66,6 @@ pub struct Settings {
     pub mirror_auto: bool,
     /// Global shortcut that shows/hides the panel, e.g. "Alt+C".
     pub hotkey: String,
-    /// Global shortcut that opens the compact clipboard panel, e.g. "Alt+V".
-    pub quick_hotkey: String,
-    /// Optional takeover of Windows+V. Default off; disabling restores the system menu.
-    pub win_v_takeover: bool,
-    /// One-time migration marker for the compact clipboard-panel shell.
-    pub compact_shell_migrated: bool,
     // ---------- cloud relay (P2) ----------
     /// Connect to the cloud relay so the phone can reach this PC off-LAN.
     pub cloud_enabled: bool,
@@ -109,9 +103,6 @@ impl Default for Settings {
             mirror_quality: "smooth".into(),
             mirror_auto: false,
             hotkey: "Alt+C".into(),
-            quick_hotkey: "Alt+V".into(),
-            win_v_takeover: false,
-            compact_shell_migrated: false,
             cloud_enabled: false,
             cloud_device: None,
             cloud_secret: None,

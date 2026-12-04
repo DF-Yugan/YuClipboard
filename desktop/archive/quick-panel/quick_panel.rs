@@ -1,3 +1,5 @@
+//! Archived YSync Quick panel controller. Not part of the main desktop build.
+
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;

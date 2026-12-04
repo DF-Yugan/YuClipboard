@@ -1,3 +1,5 @@
+//! Archived optional Win+V takeover hook for the YSync Quick panel.
+
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::AppHandle;

@@ -188,9 +188,6 @@ function render() {
   $("hotkeyHint").textContent = s.settings.hotkey
     ? `当前 ${s.settings.hotkey} · 按一次显示，再按一次收进托盘`
     : "未设置 · 按一次显示，再按一次收进托盘";
-  $("quickHotkeyHint").textContent = s.settings.quick_hotkey
-    ? `当前 ${s.settings.quick_hotkey} · 搜索、复制并粘贴最近记录`
-    : "未设置 · 无法从其他应用快速呼出";
   document.querySelectorAll("[data-mirror-opt]").forEach((el) => el.classList.toggle("on", (s.settings.mirror_quality || "smooth") === el.dataset.mirrorOpt));
   $("ips").textContent = s.ips.join(" 或 ") || "（未检测到局域网地址）";
 
@@ -1053,15 +1050,12 @@ function comboFromEvent(e) {
   if (!key || !mods.length) return "";
   return mods.concat(key).join("+");
 }
-let hotkeyTarget = "main";
-function openHotkeyEditor(target) {
-  hotkeyTarget = target;
-  $("hotkeyTitle").textContent = target === "quick" ? "呼出快捷面板的快捷键" : "呼出完整窗口的快捷键";
-  $("hotkeyInput").value = (state && state.settings[target === "quick" ? "quick_hotkey" : "hotkey"]) || "";
+function openHotkeyEditor() {
+  $("hotkeyTitle").textContent = "呼出完整窗口的快捷键";
+  $("hotkeyInput").value = (state && state.settings.hotkey) || "";
   $("hotkeySheet").hidden = false;
 }
-$("hotkeyBtn").onclick = () => openHotkeyEditor("main");
-$("quickHotkeyBtn").onclick = () => openHotkeyEditor("quick");
+$("hotkeyBtn").onclick = () => openHotkeyEditor();
 window.addEventListener(
   "keydown",
   (e) => {
@@ -1086,7 +1080,7 @@ $("hotkeyForm").onsubmit = async (e) => {
   e.preventDefault();
   const v = $("hotkeyInput").value.trim();
   try {
-    await call(hotkeyTarget === "quick" ? "set_quick_hotkey" : "set_hotkey", { hotkey: v });
+    await call("set_hotkey", { hotkey: v });
     $("hotkeySheet").hidden = true;
     toast(v ? `快捷键已改为 ${v}` : "已关闭快捷键");
   } catch (err) {

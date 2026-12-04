@@ -1,4 +1,4 @@
-//! Remembers the last real application window before YSync panels take focus.
+//! Archived foreground-window tracker used by the YSync Quick panel.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
 
