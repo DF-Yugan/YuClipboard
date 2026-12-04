@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -6,7 +6,6 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 pub const QUICK: &str = "quick";
 static RETURN_HWND: AtomicIsize = AtomicIsize::new(0);
 static RETURN_FOCUS_HWND: AtomicIsize = AtomicIsize::new(0);
-static WINDOW_GENERATION: AtomicU64 = AtomicU64::new(1);
 static PASTE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn show(app: &AppHandle) {
@@ -15,10 +14,10 @@ pub fn show(app: &AppHandle) {
             dismiss_to_previous(app);
             return;
         }
-        WINDOW_GENERATION.fetch_add(1, Ordering::Relaxed);
         remember_foreground(app);
+        prepare_no_activate(&window);
         let _ = window.show();
-        let _ = window.set_focus();
+        show_no_activate(&window);
         return;
     }
 
@@ -31,36 +30,119 @@ pub fn show(app: &AppHandle) {
         .shadow(true)
         .always_on_top(true)
         .skip_taskbar(true)
+        .visible(false)
         .center()
         .build();
-    if let Err(error) = result {
-        eprintln!("[quick] cannot create window: {error}");
+    match result {
+        Ok(window) => {
+            prepare_no_activate(&window);
+            let _ = window.show();
+            show_no_activate(&window);
+        }
+        Err(error) => {
+            eprintln!("[quick] cannot create window: {error}");
+            crate::log(&format!("[quick] cannot create window: {error}"));
+        }
     }
 }
 
 pub fn hide(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(QUICK) {
         let _ = window.hide();
-        schedule_release(app);
     }
 }
 
-fn schedule_release(app: &AppHandle) {
-    let generation = WINDOW_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-    let app = app.clone();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(15));
-        if WINDOW_GENERATION.load(Ordering::Relaxed) != generation {
-            return;
-        }
-        if let Some(window) = app.get_webview_window(QUICK) {
-            if !window.is_visible().unwrap_or(false) {
-                let _ = window.destroy();
-                eprintln!("[quick] released idle WebView");
-            }
-        }
-    });
+pub fn enable_keyboard(app: &AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window(QUICK)
+        .ok_or_else(|| "Quick 面板尚未打开".to_string())?;
+    allow_activate(&window)?;
+    let _ = window.show();
+    let _ = window.set_focus();
+    focus_native_window(&window);
+    Ok(())
 }
+
+#[cfg(windows)]
+fn prepare_no_activate(window: &tauri::WebviewWindow) {
+    let _ = window.set_focusable(false);
+    set_no_activate_style(window, true);
+}
+
+#[cfg(not(windows))]
+fn prepare_no_activate(_window: &tauri::WebviewWindow) {}
+
+#[cfg(windows)]
+fn allow_activate(window: &tauri::WebviewWindow) -> Result<(), String> {
+    let _ = window.set_focusable(true);
+    set_no_activate_style(window, false);
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn allow_activate(_window: &tauri::WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn set_no_activate_style(window: &tauri::WebviewWindow, no_activate: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        let style = if no_activate {
+            style | WS_EX_NOACTIVATE.0 as isize
+        } else {
+            style & !(WS_EX_NOACTIVATE.0 as isize)
+        };
+        let _ = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+    }
+}
+
+#[cfg(windows)]
+fn show_no_activate(window: &tauri::WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_SHOWNA,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return;
+    };
+    let hwnd = windows::Win32::Foundation::HWND(hwnd.0);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNA);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn show_no_activate(_window: &tauri::WebviewWindow) {}
+
+#[cfg(windows)]
+fn focus_native_window(window: &tauri::WebviewWindow) {
+    use windows::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    if let Ok(hwnd) = window.hwnd() {
+        unsafe {
+            let _ = SetForegroundWindow(windows::Win32::Foundation::HWND(hwnd.0));
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn focus_native_window(_window: &tauri::WebviewWindow) {}
 
 pub fn dismiss_to_previous(app: &AppHandle) {
     let app = app.clone();
@@ -81,13 +163,12 @@ pub fn paste_into_previous_after(
         let _guard = PASTE_LOCK.lock().unwrap();
         if !action() {
             eprintln!("[quick] clipboard action failed; target was not pasted");
+            crate::log("[quick] clipboard action failed; target was not pasted");
             return;
         }
         wait_hidden(&app);
-        let app = app.clone();
-        if let Err(error) = app.run_on_main_thread(move || focus_previous_and_paste()) {
-            eprintln!("[quick] cannot queue paste on UI thread: {error}");
-        }
+        std::thread::sleep(Duration::from_millis(250));
+        focus_previous_and_paste();
     });
 }
 
@@ -107,34 +188,41 @@ fn wait_hidden(app: &AppHandle) {
 #[cfg(windows)]
 fn remember_foreground(_app: &AppHandle) {
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
-        GUITHREADINFO,
+        GetForegroundWindow, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
     };
     let tracked = crate::window_tracker::last_active().filter(|hwnd| unsafe {
         IsWindow(Some(*hwnd)).as_bool() && IsWindowVisible(*hwnd).as_bool()
     });
-    let hwnd = tracked.unwrap_or_else(|| unsafe { GetForegroundWindow() });
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut foreground_pid = 0u32;
+    if !foreground.0.is_null() {
+        unsafe {
+            GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+        }
+    }
+    let current_pid = std::process::id();
+    let hwnd = tracked
+        .filter(|hwnd| {
+            let mut pid = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(*hwnd, Some(&mut pid));
+            }
+            pid != current_pid
+        })
+        .or_else(|| (foreground_pid != current_pid).then_some(foreground))
+        .unwrap_or(foreground);
     if !hwnd.0.is_null() {
         RETURN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
-        let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
-        let mut info = GUITHREADINFO {
-            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-            ..Default::default()
-        };
-        if unsafe { GetGUIThreadInfo(thread, &mut info) }.is_ok() && !info.hwndFocus.0.is_null() {
-            RETURN_FOCUS_HWND.store(info.hwndFocus.0 as isize, Ordering::Relaxed);
-            eprintln!(
-                "[quick] remembered target={:?}, focus={:?}",
-                window_caption(hwnd),
-                window_caption(info.hwndFocus)
-            );
-        } else {
-            RETURN_FOCUS_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
-            eprintln!(
-                "[quick] remembered target={:?}, focus fell back to top-level",
-                window_caption(hwnd)
-            );
-        }
+        let focus = resolve_focus_window(hwnd);
+        RETURN_FOCUS_HWND.store(
+            focus.map_or(0, |focus| focus.0 as isize),
+            Ordering::Relaxed,
+        );
+        crate::log(&format!(
+            "[quick] remembered target={:?}, focus={:?}",
+            window_caption(hwnd),
+            focus.map(window_caption)
+        ));
     }
 }
 
@@ -152,9 +240,7 @@ fn focus_previous() {
     let raw = RETURN_HWND.load(Ordering::Relaxed);
     if raw != 0 {
         let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
-        if let Some(thread) = focus_window(hwnd) {
-            detach_input(thread);
-        }
+        let _ = focus_window(hwnd);
     }
 }
 
@@ -166,23 +252,47 @@ fn focus_previous_and_paste() {
         return;
     }
     let hwnd = windows::Win32::Foundation::HWND(raw as *mut core::ffi::c_void);
-    if let Some(thread) = focus_window(hwnd) {
-        std::thread::sleep(Duration::from_millis(220));
-        let foreground = unsafe { GetForegroundWindow() };
-        let focus_raw = RETURN_FOCUS_HWND.load(Ordering::Relaxed);
-        let focus = windows::Win32::Foundation::HWND(focus_raw as *mut core::ffi::c_void);
-        eprintln!(
-            "[quick] paste target={:?}, foreground={:?}, focus={:?}",
-            window_caption(hwnd),
-            window_caption(foreground),
-            window_caption(focus)
-        );
-        let sent = send_paste();
-        eprintln!("[quick] focus restored, paste events sent={sent}");
-        detach_input(thread);
-    } else {
+    let foreground_before = unsafe { GetForegroundWindow() };
+    if foreground_before != hwnd && !focus_window(hwnd) {
         eprintln!("[quick] previous window did not regain focus");
+        crate::log("[quick] previous window did not regain focus");
+        return;
     }
+    if foreground_before != hwnd {
+        std::thread::sleep(Duration::from_millis(80));
+        let stored = RETURN_FOCUS_HWND.load(Ordering::Relaxed);
+        let stored_focus = (stored != 0)
+            .then(|| windows::Win32::Foundation::HWND(stored as *mut core::ffi::c_void));
+        let focus = resolve_focus_window(hwnd).or_else(|| {
+            stored_focus.filter(|focus| unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(*focus)).as_bool()
+            })
+        });
+        if let Some(focus) = focus {
+            set_keyboard_focus(hwnd, focus);
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    } else {
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let foreground = unsafe { GetForegroundWindow() };
+    let actual_focus = resolve_focus_window(hwnd);
+    eprintln!(
+        "[quick] paste target={:?}, foreground={:?}, focus={:?}",
+        window_caption(hwnd),
+        window_caption(foreground),
+        actual_focus.map(window_caption)
+    );
+    crate::log(&format!(
+        "[quick] paste target={:?}, foreground={:?}, focus={:?} class={:?}",
+        window_caption(hwnd),
+        window_caption(foreground),
+        actual_focus.map(window_caption),
+        actual_focus.map(window_class)
+    ));
+    let (down, up) = send_paste();
+    eprintln!("[quick] paste events sent down={down}, up={up}");
+    crate::log(&format!("[quick] paste events sent down={down}, up={up}"));
 }
 
 #[cfg(windows)]
@@ -194,77 +304,185 @@ fn window_caption(hwnd: windows::Win32::Foundation::HWND) -> String {
 }
 
 #[cfg(windows)]
-fn focus_window(hwnd: windows::Win32::Foundation::HWND) -> Option<u32> {
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+fn window_class(hwnd: windows::Win32::Foundation::HWND) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(hwnd, &mut buf) };
+    String::from_utf16_lossy(&buf[..len.max(0) as usize])
+}
+
+#[cfg(windows)]
+fn resolve_focus_window(
+    hwnd: windows::Win32::Foundation::HWND,
+) -> Option<windows::Win32::Foundation::HWND> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, SetForegroundWindow,
-        ShowWindowAsync, GUITHREADINFO, SW_RESTORE,
+        EnumChildWindows, GetGUIThreadInfo, GetWindowThreadProcessId, GUITHREADINFO,
     };
-    let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
-    let current = unsafe { GetCurrentThreadId() };
-    unsafe {
-        let _ = AttachThreadInput(current, thread, true);
-        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-        for _ in 0..50 {
-            let _ = SetForegroundWindow(hwnd);
-            if GetForegroundWindow() == hwnd {
-                let mut info = GUITHREADINFO {
-                    cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
-                    ..Default::default()
-                };
-                let current_focus = if GetGUIThreadInfo(thread, &mut info).is_ok()
-                    && !info.hwndFocus.0.is_null()
-                {
-                    info.hwndFocus
-                } else {
-                    let raw_focus = RETURN_FOCUS_HWND.load(Ordering::Relaxed);
-                    if raw_focus == 0 {
-                        hwnd
-                    } else {
-                        windows::Win32::Foundation::HWND(raw_focus as *mut core::ffi::c_void)
-                    }
-                };
-                let focus = current_focus;
-                let _ = SetFocus(Some(focus));
-                return Some(thread);
+
+    unsafe extern "system" fn find_focus(
+        child: windows::Win32::Foundation::HWND,
+        lparam: LPARAM,
+    ) -> BOOL {
+        let search = &mut *(lparam.0 as *mut FocusSearch);
+        if !search.focus.0.is_null() {
+            return BOOL(1);
+        }
+        let thread = GetWindowThreadProcessId(child, None);
+        if thread != 0 && !search.threads.contains(&thread) {
+            search.threads.push(thread);
+            if let Some(focus) = thread_focus(thread) {
+                search.focus = focus;
             }
-            std::thread::sleep(Duration::from_millis(20));
         }
+        BOOL(1)
     }
-    detach_input(thread);
-    None
-}
 
-#[cfg(windows)]
-fn detach_input(target_thread: u32) {
-    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
-    if target_thread != 0 {
+    struct FocusSearch {
+        focus: windows::Win32::Foundation::HWND,
+        threads: Vec<u32>,
+    }
+
+    fn thread_focus(thread: u32) -> Option<windows::Win32::Foundation::HWND> {
+        let mut info = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
         unsafe {
-            let _ = AttachThreadInput(GetCurrentThreadId(), target_thread, false);
+            if GetGUIThreadInfo(thread, &mut info).is_ok() && !info.hwndFocus.0.is_null() {
+                return Some(info.hwndFocus);
+            }
         }
+        None
     }
-}
 
-#[cfg(windows)]
-fn send_paste() -> u32 {
-    use windows::Win32::UI::Input::KeyboardAndMouse::{
-        keybd_event, KEYBD_EVENT_FLAGS, VK_LCONTROL, VK_V,
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
+    if let Some(focus) = thread_focus(thread) {
+        return Some(focus);
+    }
+
+    let mut search = FocusSearch {
+        focus: windows::Win32::Foundation::HWND::default(),
+        threads: vec![thread],
     };
     unsafe {
-        keybd_event(VK_LCONTROL.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+        let _ = EnumChildWindows(
+            Some(hwnd),
+            Some(find_focus),
+            LPARAM((&mut search as *mut FocusSearch) as isize),
+        );
     }
-    std::thread::sleep(Duration::from_millis(8));
+    (!search.focus.0.is_null()).then_some(search.focus)
+}
+
+#[cfg(windows)]
+fn set_keyboard_focus(
+    top_level: windows::Win32::Foundation::HWND,
+    focus: windows::Win32::Foundation::HWND,
+) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{SetActiveWindow, SetFocus};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    let focus_thread = unsafe { GetWindowThreadProcessId(focus, None) };
+    let current = unsafe { GetCurrentThreadId() };
+    let attached = focus_thread != 0
+        && current != focus_thread
+        && unsafe { AttachThreadInput(current, focus_thread, true).as_bool() };
     unsafe {
-        keybd_event(VK_V.0 as u8, 0, KEYBD_EVENT_FLAGS(0), 0);
+        let _ = SetActiveWindow(top_level);
+        let _ = SetFocus(Some(focus));
     }
-    std::thread::sleep(Duration::from_millis(30));
+    if attached {
+        unsafe {
+            let _ = AttachThreadInput(current, focus_thread, false);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn focus_window(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    use windows::Win32::System::Threading::AttachThreadInput;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+        ShowWindow, SW_RESTORE,
+    };
     unsafe {
-        keybd_event(VK_V.0 as u8, 0, KEYBD_EVENT_FLAGS(2), 0);
+        let foreground = GetForegroundWindow();
+        if foreground != hwnd {
+            let foreground_thread = GetWindowThreadProcessId(foreground, None);
+            let target_thread = GetWindowThreadProcessId(hwnd, None);
+            if foreground_thread != 0
+                && target_thread != 0
+                && foreground_thread != target_thread
+            {
+                let _ = AttachThreadInput(foreground_thread, target_thread, true);
+                let _ = SetForegroundWindow(hwnd);
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = BringWindowToTop(hwnd);
+                let _ = AttachThreadInput(foreground_thread, target_thread, false);
+            } else {
+                let _ = SetForegroundWindow(hwnd);
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = BringWindowToTop(hwnd);
+            }
+        }
+        for _ in 0..20 {
+            if GetForegroundWindow() == hwnd {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
     }
-    std::thread::sleep(Duration::from_millis(8));
+    false
+}
+
+#[cfg(windows)]
+fn send_paste() -> (u32, u32) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
+        KEYEVENTF_SCANCODE, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN,
+        VK_SHIFT, VK_V,
+    };
     unsafe {
-        keybd_event(VK_LCONTROL.0 as u8, 0, KEYBD_EVENT_FLAGS(2), 0);
+        let release = [VK_LWIN, VK_RWIN, VK_MENU, VK_SHIFT, VK_CONTROL].map(|vk| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    dwFlags: KEYEVENTF_KEYUP,
+                    ..Default::default()
+                },
+            },
+        });
+        let released = SendInput(&release, std::mem::size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(50));
+        let scan_key = |vk: VIRTUAL_KEY, flags| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: VIRTUAL_KEY(0),
+                    wScan: MapVirtualKeyW(vk.0 as u32, MAPVK_VK_TO_VSC) as u16,
+                    dwFlags: flags,
+                    ..Default::default()
+                },
+            },
+        };
+        let down = [
+            scan_key(VK_CONTROL, KEYEVENTF_SCANCODE),
+            scan_key(VK_V, KEYEVENTF_SCANCODE),
+        ];
+        let down_sent = SendInput(&down, std::mem::size_of::<INPUT>() as i32);
+        std::thread::sleep(Duration::from_millis(50));
+        let up = [
+            scan_key(VK_V, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+            scan_key(VK_CONTROL, KEYEVENTF_SCANCODE | KEYEVENTF_KEYUP),
+        ];
+        let up_sent = SendInput(&up, std::mem::size_of::<INPUT>() as i32);
+        crate::log(&format!(
+            "[quick] modifier release events={released}, paste down={down_sent}, paste up={up_sent}"
+        ));
+        (down_sent, up_sent)
     }
-    4
 }

@@ -9,6 +9,7 @@ let selected = 0;
 let composing = false;
 let editingSnippet = null;
 let activating = false;
+let quickKeyboardActive = false;
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -82,6 +83,10 @@ function render() {
 async function activate(item, paste, event) {
   if (activating) return;
   activating = true;
+  quickKeyboardActive = false;
+  setTimeout(() => {
+    activating = false;
+  }, 1200);
   try {
     if (item.source === "snippet") {
       await invoke("quick_snippet_activate", {
@@ -191,7 +196,10 @@ async function saveQuickSettings(event) {
   }
 }
 
-$("quickClose").onclick = () => invoke("quick_hide");
+$("quickClose").onclick = () => {
+  quickKeyboardActive = false;
+  invoke("quick_hide");
+};
 $("quickAiClose").onclick = () => ($("quickAi").hidden = true);
 $("quickAdd").onclick = () => openSnippetEditor();
 $("quickSettingsBtn").onclick = loadQuickSettings;
@@ -249,7 +257,22 @@ window.addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("contextmenu", (event) => event.preventDefault());
+document.addEventListener("pointerdown", (event) => {
+  if (event.target.closest(".quick-item") || quickKeyboardActive) return;
+  const field = event.target.closest("input, textarea, [contenteditable='true']");
+  quickKeyboardActive = true;
+  invoke("quick_enable_keyboard")
+    .then(() => field?.focus())
+    .catch((error) => {
+      quickKeyboardActive = false;
+      $("quickStatus").textContent = String(error);
+    });
+}, true);
+window.addEventListener("focus", () => {
+  activating = false;
+  quickKeyboardActive = true;
+  refresh();
+});
 listen("clipHistory", refresh).catch(() => {});
 listen("snippetsChanged", refresh).catch(() => {});
 refresh();
-setTimeout(() => $("quickSearch").focus(), 30);

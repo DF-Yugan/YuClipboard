@@ -576,6 +576,11 @@ fn quick_hide(app: AppHandle) {
 }
 
 #[tauri::command]
+fn quick_enable_keyboard(app: AppHandle) -> Result<(), String> {
+    quick_panel::enable_keyboard(&app)
+}
+
+#[tauri::command]
 fn ai_status(st: St) -> Value {
     st.ai.status()
 }
@@ -1539,7 +1544,7 @@ fn main() {
             files::open_files, files::local_places, files::local_list, files::local_mkdir, files::local_rename,
             files::local_delete, files::local_open, files::local_reveal, files::local_paste, files::phone_fs,
             files::phone_list, files::phone_thumb, files::phone_open, files::queue_state, files::queue_add,
-            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_recopy_id, snippet_list, snippet_save, snippet_delete, snippet_activate, quick_activate, quick_snippet_activate, quick_hide, ai_status, ai_save, ai_run, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
+            files::queue_cancel, files::queue_clear, clip_history, clip_recopy, clip_recopy_id, snippet_list, snippet_save, snippet_delete, snippet_activate, quick_activate, quick_snippet_activate, quick_hide, quick_enable_keyboard, ai_status, ai_save, ai_run, clip_history_clear, mirror, pick_scrcpy, transfers_clear, set_alias, pick_download_dir, test_notification, notif_apps, set_app_muted,
             osfiles::stage_phone, osfiles::os_copy, osfiles::os_drag, osfiles::os_clip_files, set_hotkey, set_quick_hotkey, diagnostics_text,
             cloud_host::cloud_status, cloud_host::cloud_enroll, cloud_host::cloud_set_enabled,
             cloud_host::cloud_update_prefs, cloud_host::cloud_server_settings, cloud_host::cloud_server_devices,
@@ -1660,9 +1665,6 @@ fn main() {
         }
         RunEvent::WindowEvent { label, event: WindowEvent::CloseRequested { api, .. }, .. } if label == quick_panel::QUICK => {
             api.prevent_close();
-            quick_panel::hide(app);
-        }
-        RunEvent::WindowEvent { label, event: WindowEvent::Focused(false), .. } if label == quick_panel::QUICK => {
             quick_panel::hide(app);
         }
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } if label == MAIN || label == files::FILES || label == quick_panel::QUICK => {
